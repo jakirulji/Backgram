@@ -1,0 +1,43 @@
+# Backgram implementation status
+
+Last updated: 2026-12-08
+
+## Project foundation
+
+- [x] Kotlin Android application module
+- [x] Jetpack Compose entry screen
+- [x] Android manifest and Internet permission
+- [x] Gradle configuration and CI workflow
+- [x] Telegram authorization state model
+- [x] Telegram client interface boundary
+- [ ] Reproducible Gradle Wrapper scripts and wrapper JAR
+- [ ] First verified APK build
+
+## Telegram proof of concept
+
+- [ ] Obtain Backgram Telegram API application credentials from my.telegram.org
+- [ ] Build TDLib native libraries for supported Android ABIs
+- [ ] Package TDLib JNI classes and native libraries
+- [ ] Initialize TDLib with an app-private database directory and a user-provided database encryption key
+- [ ] Map updateAuthorizationState into TelegramAuthState
+- [ ] Implement phone number, Telegram in-app code, supported fallback, and 2-step password screens
+- [ ] Verify session restoration and logout
+- [ ] Discover and validate the Backgram private supergroup
+
+## Current development configuration
+
+- Application ID: com.backgram.app (provisional; confirm before public release)
+- minSdk: 26 (provisional; validate against TDLib/device requirements)
+- compileSdk / targetSdk: 37
+- Java toolchain: 17
+- Android Gradle Plugin: 9.4.0
+- Gradle distribution: 9.6.0
+- Compose BOM: 2026.12.00
+
+## Important implementation notes
+
+TDLib is asynchronous and authorization is driven by updateAuthorizationState. The app must process TDLib updates in order and must not guess which verification-code delivery method Telegram has selected. The user manually enters the code in Backgram.
+
+TDLib's Android native build is a separate engineering task; the current repository contains only the application-side interface contract, not a working Telegram client. No API credentials, authentication secrets, or signing keys belong in source control.
+
+See PROJECT_PLAN.md for product decisions, sync design, chunking, recovery, and release criteria.
