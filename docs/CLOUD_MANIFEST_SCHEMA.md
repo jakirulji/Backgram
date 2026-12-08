@@ -33,10 +33,10 @@ The sum of chunk sizes must equal the original file size. Chunk offsets must be 
 
 Validation is structural. It does not contact Telegram, prove that a message still exists, or re-hash downloaded content. Those checks belong to the Telegram adapter and transfer engine.
 
-## Commit and recovery contract
+## JSON representation\n\n`CloudManifestJsonCodec.encode` validates before writing deterministic JSON in model-field order. `decode` uses strict JSON parsing, rejects unknown object keys and incorrect types, and validates the decoded manifest before returning it. Integer fields must be exact base-10 integers that fit their declared Kotlin type; fractional values, exponent notation, and overflow are rejected. Nullable fields are emitted explicitly as JSON `null`. Unknown future versions and older versions without a registered migration fail with `UnsupportedManifestSchemaException`; they are never silently interpreted as v1.\n\n## Commit and recovery contract
 
 Future persistence must write a candidate snapshot and its payload completely before publishing a commit marker. A reader should select the newest fully valid committed snapshot and fall back to the previous known-good revision if a candidate is incomplete or corrupt. Do not mutate the only known-good snapshot in place.
 
 ## Current implementation boundary
 
-Versioned Kotlin data models and structural validation are implemented. Durable JSON encoding/decoding, snapshot storage in Telegram, journal replay, and multi-device conflict reconciliation are not implemented yet.
+Versioned Kotlin data models, structural validation, and a deterministic schema-v1 JSON codec are implemented. The codec preserves nulls and Unicode, requires exact integer values within Kotlin numeric ranges, rejects unknown fields and malformed structures, and explicitly rejects unsupported schema versions. No older schema version currently exists to migrate. Telegram snapshot storage, journal replay, and multi-device conflict reconciliation are not implemented yet.
