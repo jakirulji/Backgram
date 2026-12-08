@@ -44,3 +44,11 @@ Validation is structural. It does not contact Telegram, prove that a message sti
 ## Current implementation boundary
 
 Versioned Kotlin data models, structural validation, a deterministic schema-v1 JSON codec, and a storage-agnostic two-phase snapshot recovery coordinator are implemented. Unit tests cover candidate-before-marker ordering, read-back failure, marker-write failure, uncommitted candidates, corrupt-newest fallback, stale parents, and malformed markers. The Telegram `SnapshotStore` adapter, actual Telegram persistence, journal replay, and multi-device conflict reconciliation are not implemented yet.
+
+## Incremental journal and replay
+
+`ManifestJournalEntry` records one immutable change with a unique entry ID, base revision, next revision, timestamp, operation type, target ID, and an optional folder or file payload. `ManifestJournalReplayer` orders entries by revision, rejects conflicting duplicate IDs or multiple entries claiming the same revision, requires a contiguous base-to-next revision chain, and validates the manifest after every applied change. Entries at or below the snapshot revision are treated as already included and skipped, making replay safe when a client retries an already-covered journal range.
+
+Supported operations are folder upsert/delete and file upsert/delete. Rename and move are represented as upserts of the same stable ID with updated name or parent ID. Folder deletion is refused while child folders or files remain; callers must explicitly move or delete children first. Delete operations remove the record from the materialized manifest; a durable journal store must retain the immutable delete entry as the tombstone until compaction policy safely covers it with a later snapshot.
+
+The current replayer is an in-memory deterministic core. Journal JSON serialization, durable append-only storage, Telegram discovery/retrieval, compaction, and multi-device conflict resolution remain pending.
