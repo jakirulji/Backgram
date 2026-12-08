@@ -59,6 +59,12 @@ class ManifestJournalReplayerTest {
         assertThrows(JournalReplayException::class.java) { ManifestJournalReplayer.replay(base(), listOf(a, b)) }
     }
 
+    @Test fun rejectsTwoDifferentEntriesClaimingSameRevision() {
+        val a = entry("a", 1L, JournalOperationType.UPSERT_FOLDER, "a", folder("a", "root", "A"))
+        val b = entry("b", 1L, JournalOperationType.UPSERT_FOLDER, "b", folder("b", "root", "B"))
+        assertThrows(JournalReplayException::class.java) { ManifestJournalReplayer.replay(base(), listOf(a, b)) }
+    }
+
     @Test fun rejectsRevisionGap() {
         val gap = ManifestJournalEntry("gap", 3L, 4L, 40L, JournalOperationType.DELETE_FILE, "missing")
         assertThrows(JournalReplayException::class.java) { ManifestJournalReplayer.replay(base(), listOf(gap)) }
