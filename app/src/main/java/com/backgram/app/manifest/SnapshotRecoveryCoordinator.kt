@@ -82,8 +82,11 @@ class SnapshotRecoveryCoordinator(private val store: SnapshotStore) {
             return SnapshotRecoveryResult(null, mapOf(-1L to "Unable to read commit markers: ${error.message}"))
         }
         for (marker in markers) {
-            validateMarker(marker)?.let { rejected[marker.revision] = it; return@let }
-                ?.also { continue }
+            val markerError = validateMarker(marker)
+            if (markerError != null) {
+                rejected[marker.revision] = markerError
+                continue
+            }
             val candidate = try { store.readCandidate(marker.revision) } catch (error: Exception) {
                 rejected[marker.revision] = "Candidate read failed: ${error.message}"; continue
             }
