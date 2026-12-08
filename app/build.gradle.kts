@@ -63,6 +63,9 @@ dependencies {
 
     implementation("com.google.code.gson:gson:2.13.1")
 
+    // TDLib JNI native library and generated Java API for Android ABIs.
+    implementation("io.github.tdlib-android:core:0.1.3")
+
     testImplementation("junit:junit:4.13.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
