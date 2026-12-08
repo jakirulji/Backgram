@@ -15,8 +15,19 @@ APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. C
 - [x] Configurable, deterministic chunk-range planner
 - [x] Bounded-memory per-chunk and whole-file SHA-256 hashing
 - [x] Unit tests for chunk-planner boundaries, invalid input, and hash verification
+- [x] Versioned cloud manifest data model (schema v1)
+- [x] Structural manifest validation for folders, files, chunks, and Telegram references
+- [x] Manifest validation unit tests
 - [ ] Reproducible Gradle Wrapper scripts and wrapper JAR
 - [ ] First verified APK build (run only when explicitly requested)
+
+## Cloud manifest and recovery
+
+- [ ] Stable JSON encoding/decoding and schema migration
+- [ ] Candidate snapshot and commit-marker protocol
+- [ ] Telegram-backed snapshot discovery and retrieval
+- [ ] Incremental journal and replay
+- [ ] Previous-known-good snapshot fallback
 
 ## Telegram proof of concept
 
