@@ -30,8 +30,10 @@ APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. C
 - [ ] Telegram-backed snapshot discovery and retrieval
 - [x] Incremental journal model and deterministic revision-ordered replay with idempotency, gap detection, and safe folder deletion rules
 - [x] Deterministic strict journal JSON codec and append-only storage contract
-- [x] Snapshot-verified journal compaction coordinator and safety tests
-- [ ] Concrete durable journal storage adapter and Telegram-backed journal discovery
+- [x] File-backed durable journal adapter with fsynced staged writes, locking, corruption detection, and idempotent append
+- [x] Compaction gate verifies the exact committed snapshot before deleting covered local journal entries
+- [x] Durable journal storage unit tests authored (not yet executed)
+- [ ] Telegram-backed journal discovery and cloud persistence
 
 ## Telegram proof of concept
 
