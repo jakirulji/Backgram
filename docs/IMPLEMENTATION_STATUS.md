@@ -23,7 +23,7 @@ APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. C
 
 ## Cloud manifest and recovery
 
-- [ ] Stable JSON encoding/decoding and schema migration
+- [x] Deterministic schema-v1 JSON encoding/decoding with strict field/type/integer validation and explicit unsupported-schema rejection\n- [ ] Registered migration path for older schema versions (none exist yet)
 - [ ] Candidate snapshot and commit-marker protocol
 - [ ] Telegram-backed snapshot discovery and retrieval
 - [ ] Incremental journal and replay
