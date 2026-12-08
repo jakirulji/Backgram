@@ -89,12 +89,17 @@ The following decisions are confirmed and should be treated as baseline requirem
 ### 4.1 First-time setup
 
 1. Install Backgram and review the permissions and security explanation.
-2. Sign in to the user's Telegram account through the supported TDLib authentication flow.
-3. Verify the account and establish the authorized Telegram session.
-4. Create or select the one central private group/supergroup used by Backgram.
-5. Validate that the account and group are accessible and usable for the required operations.
-6. Initialize a versioned cloud manifest and local Room database.
-7. Let the user choose the local folders/files to include in synchronization.
+2. Enter the phone number and follow TDLib's native authentication state flow.
+3. Prefer a verification code delivered by Telegram to an already-authorized Telegram session when Telegram offers that delivery type. The user manually enters that code in Backgram.
+4. If Telegram offers another delivery method (such as SMS or a supported fallback), present only the method(s) returned by Telegram and let the user choose where the API permits.
+5. Handle any required 2-step verification password through TDLib's supported flow; never store or log the password, login code, or session secrets.
+6. Establish the authorized Telegram session and validate the account.
+7. Create or select the one central private group/supergroup used by Backgram.
+8. Validate that the account and group are accessible and usable for the required operations.
+9. Initialize a versioned cloud manifest and local Room database.
+10. Let the user choose the local folders/files to include in synchronization.
+
+**Login delivery requirement:** Backgram must use TDLib's native authorization API and its returned authentication-code type. Telegram may deliver the code inside an already logged-in Telegram app (for example, an existing mobile or desktop session). This is the preferred path when Telegram selects/offers it, but Backgram cannot force Telegram to use in-app delivery on every login. Do not build a fake Telegram notification, scrape another app's messages, or request notification/SMS-reading permissions to auto-capture codes. The user should manually enter the code in Backgram. Provide clear resend/change-delivery actions only when TDLib reports them as available.
 
 The app must explain why Telegram access is required and what content is stored in the private group. Never ask the user to paste their Telegram password or login code into an untrusted field.
 
@@ -144,13 +149,29 @@ Never silently overwrite a newer or divergent copy. When a conflict cannot be sa
 
 ## 5. Telegram integration architecture
 
-### 5.1 Integration approach
+### 5.1 Telegram login and verification-code delivery
+
+The login experience must follow Telegram's native TDLib authorization flow.
+
+- The user enters their Telegram phone number in Backgram.
+- Backgram requests authorization through TDLib and observes the authentication state returned by TDLib.
+- When Telegram selects/offers delivery through an already-authorized Telegram session, the verification code is delivered to the user's existing Telegram app/session. This is the preferred experience.
+- The user manually enters the received code in Backgram.
+- If Telegram returns a different supported delivery type or offers a fallback, Backgram must display the available option(s) rather than assuming in-app delivery or hardcoding SMS.
+- Handle resend, next delivery method, expiration, invalid code, flood-wait, and 2-step verification states using TDLib's returned state and supported methods.
+- Do not scrape Telegram notifications/messages or request notification/SMS permissions merely to auto-read authentication codes.
+- Never log, analytics-track, or persist login codes, 2-step verification passwords, or raw authentication secrets.
+- Persist the authorized TDLib session only through the supported secure session mechanism; logout must revoke/clear local session data appropriately.
+
+**Important limitation:** Telegram controls which code-delivery method is available for a given login attempt. Backgram can prefer and correctly support Telegram in-app code delivery when returned by Telegram, but cannot guarantee that Telegram will always send the code to an existing session.
+
+### 5.2 Integration approach
 
 Use TDLib / MTProto rather than the Telegram Bot API as the core account integration. The exact TDLib version, Android packaging strategy, authentication flow, and supported methods must be validated in a technical spike before committing to implementation.
 
 Telegram API and TDLib behavior can change. All limits must be treated as runtime/configuration constraints, not permanent constants copied into code.
 
-### 5.2 Central group model
+### 5.3 Central group model
 
 - Use one private group/supergroup as the Backgram cloud container.
 - Each uploaded chunk is stored as a Telegram message/media object.
@@ -161,7 +182,7 @@ Telegram API and TDLib behavior can change. All limits must be treated as runtim
 
 A channel may offer different posting and membership semantics, but the current product requirement is a group. Do not silently change this topology. Revisit only if a technical or policy constraint makes the group model infeasible.
 
-### 5.3 Telegram constraints
+### 5.4 Telegram constraints
 
 Before implementation and before release, verify the current official Telegram documentation and actual TDLib behavior for:
 
@@ -176,7 +197,7 @@ Before implementation and before release, verify the current official Telegram d
 
 Chunk size must be lower than the verified current limit, with a configurable safety margin. Do not hardcode a guessed limit or assume Premium behavior is identical to Free.
 
-### 5.4 Chunking strategy
+### 5.5 Chunking strategy
 
 Each logical file has a stable ID and a chunk manifest. Chunk records should include:
 
@@ -190,7 +211,7 @@ Each logical file has a stable ID and a chunk manifest. Chunk records should inc
 
 Chunk sizes should be configurable per account tier and Telegram capability. The chunk planner must avoid excessive tiny chunks while staying safely below the verified upload cap.
 
-### 5.5 Resumability and idempotency
+### 5.6 Resumability and idempotency
 
 - Persist transfer state before and after each meaningful operation.
 - Use stable operation IDs so retrying does not create uncontrolled duplicate logical files.
@@ -558,8 +579,10 @@ No release should be considered ready based only on emulator tests or successful
 - [ ] Add architecture and contribution documentation.
 
 ### Phase 2 — Telegram account and cloud container
-- [ ] Implement TDLib lifecycle and authentication.
-- [ ] Implement session persistence and logout.
+- [ ] Implement TDLib lifecycle and native authentication-state handling.
+- [ ] Implement preferred in-app Telegram verification-code delivery when Telegram returns that authentication type.
+- [ ] Implement manual code entry, supported fallback/resend flow, 2-step verification, and flood-wait/error states.
+- [ ] Implement secure session persistence and logout.
 - [ ] Create/select and validate the central private group.
 - [ ] Implement safe group identity storage and recovery.
 - [ ] Implement Telegram media upload/download adapter.
@@ -607,7 +630,7 @@ No release should be considered ready based only on emulator tests or successful
 
 The initial release must not be declared complete until all of the following are true:
 
-1. A user can sign in through the supported Telegram flow without exposing credentials to Backgram logs or third parties.
+1. A user can sign in through TDLib's native flow; when Telegram returns in-app code delivery, the code arrives in an already-authorized Telegram session and can be entered in Backgram. Supported fallback and 2-step verification states work, and credentials are never exposed in logs or to third parties.
 2. Backgram can access the configured central private group and detect when it is unavailable.
 3. A user can create a virtual folder tree and restore it after reinstall on another device.
 4. A file larger than one Telegram upload unit can be uploaded as chunks and downloaded as the exact original bytes.
