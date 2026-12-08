@@ -67,7 +67,7 @@ object ManifestJournalReplayer {
         return JournalReplayResult(current, applied, skipped)
     }
 
-    private fun validateEntryShape(entry: ManifestJournalEntry) {
+    internal fun validateEntryShape(entry: ManifestJournalEntry) {
         if (entry.entryId.isBlank()) throw JournalReplayException("Journal entry ID cannot be blank")
         if (entry.targetId.isBlank()) throw JournalReplayException("Journal target ID cannot be blank")
         if (entry.baseRevision <= 0L || entry.baseRevision == Long.MAX_VALUE || entry.revision <= 0L || entry.revision != entry.baseRevision + 1L) {
