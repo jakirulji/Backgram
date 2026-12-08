@@ -1,6 +1,6 @@
 # Backgram implementation status
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. Commits and pull requests do not start builds or create artifacts. Do not dispatch a build until the user explicitly requests an APK.
 
@@ -29,7 +29,9 @@ APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. C
 - [x] Recovery validates committed candidates and falls back to the newest previous valid snapshot
 - [ ] Telegram-backed snapshot discovery and retrieval
 - [x] Incremental journal model and deterministic revision-ordered replay with idempotency, gap detection, and safe folder deletion rules
-- [ ] Durable journal encoding/storage and Telegram-backed journal discovery
+- [x] Deterministic strict journal JSON codec and append-only storage contract
+- [ ] Concrete durable journal storage adapter and Telegram-backed journal discovery
+- [ ] Journal compaction integrated with verified snapshots
 
 ## Telegram proof of concept
 
