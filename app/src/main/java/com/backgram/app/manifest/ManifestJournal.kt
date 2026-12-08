@@ -36,6 +36,12 @@ object ManifestJournalReplayer {
             }
         }
         val unique = entries.distinctBy { it.entryId }
+        val revisionGroups = unique.groupBy { it.revision }
+        revisionGroups.forEach { (revision, group) ->
+            if (group.map { it.entryId }.distinct().size > 1) {
+                throw JournalReplayException("Multiple journal entries claim revision $revision")
+            }
+        }
         val ordered = unique.sortedWith(compareBy<ManifestJournalEntry> { it.revision }.thenBy { it.entryId })
         var current = snapshot
         val applied = mutableListOf<String>()
@@ -64,7 +70,7 @@ object ManifestJournalReplayer {
     private fun validateEntryShape(entry: ManifestJournalEntry) {
         if (entry.entryId.isBlank()) throw JournalReplayException("Journal entry ID cannot be blank")
         if (entry.targetId.isBlank()) throw JournalReplayException("Journal target ID cannot be blank")
-        if (entry.baseRevision <= 0L || entry.revision <= 0L || entry.revision != entry.baseRevision + 1L) {
+        if (entry.baseRevision <= 0L || entry.baseRevision == Long.MAX_VALUE || entry.revision <= 0L || entry.revision != entry.baseRevision + 1L) {
             throw JournalReplayException("Invalid revision pair in journal entry ${entry.entryId}")
         }
         if (entry.createdAtEpochMillis < 0L) throw JournalReplayException("Negative journal timestamp")
