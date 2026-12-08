@@ -16,16 +16,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.backgram.app.telegram.TelegramAuthStep
+import com.backgram.app.telegram.TdLibManager
 
 private val Ink = Color(0xFF101916)
 private val Panel = Color(0xFF1A2521)
@@ -35,12 +48,30 @@ private val Muted = Color(0xFFA6B5AE)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { BackgramApp() } }
+        val manager = BackgramRuntime.telegram(applicationContext)
+        manager.start()
+        setContent { MaterialTheme { BackgramApp(manager) } }
     }
 }
 
+private object BackgramRuntime {
+    @Volatile private var instance: TdLibManager? = null
+    fun telegram(context: android.content.Context): TdLibManager =
+        instance ?: synchronized(this) {
+            instance ?: TdLibManager(context.applicationContext).also { instance = it }
+        }
+}
+
 @Composable
-private fun BackgramApp() {
+private fun BackgramApp(manager: TdLibManager) {
+    val state by manager.state.collectAsState()
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var firstName by remember { mutableStateOf("") }
+    var lastName by remember { mutableStateOf("") }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp),
@@ -48,71 +79,93 @@ private fun BackgramApp() {
         ) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier.size(42.dp).background(Mint, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(Modifier.size(42.dp).background(Mint, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
                         Text("B", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Black)
                     }
-                    Text(
-                        "BACKGRAM",
-                        modifier = Modifier.padding(start = 12.dp),
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
+                    Text("BACKGRAM", Modifier.padding(start = 12.dp), color = Color.White,
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 }
-                Spacer(Modifier.height(64.dp))
-                Text(
-                    "Your files.\nOne connected space.",
-                    color = Color.White,
-                    fontSize = 38.sp,
-                    lineHeight = 45.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "A full file manager with a Telegram-backed cloud library. Browse locally, organize your files, and keep a recoverable cloud catalogue.",
-                    color = Muted,
-                    fontSize = 15.sp,
-                    lineHeight = 24.sp
-                )
-                Spacer(Modifier.height(36.dp))
+                Spacer(Modifier.height(52.dp))
+                Text("Your files.\nOne connected space.", color = Color.White, fontSize = 36.sp,
+                    lineHeight = 43.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
+                Text("Connect your Telegram account to create your private cloud library.",
+                    color = Muted, fontSize = 14.sp, lineHeight = 22.sp)
+                Spacer(Modifier.height(30.dp))
                 Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp)) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(9.dp).background(Mint, CircleShape))
+                            Box(Modifier.size(9.dp).background(if (state.step == TelegramAuthStep.READY) Mint else Color(0xFFFFC36B), CircleShape))
                             Text(
-                                "BUILD IN PROGRESS",
-                                modifier = Modifier.padding(start = 9.dp),
-                                color = Mint,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.4.sp
+                                if (state.step == TelegramAuthStep.READY) "TELEGRAM CONNECTED" else "TELEGRAM AUTHORIZATION",
+                                Modifier.padding(start = 9.dp), color = Mint, fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp
                             )
                         }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            "Telegram connection is the first milestone.",
-                            color = Color.White,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.height(7.dp))
-                        Text(
-                            "The sign-in screen will use Telegram's native TDLib authorization flow. No fake login or simulated cloud connection is used.",
-                            color = Muted,
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp
-                        )
+                        Text(state.displayName?.let { "Connected as $it" } ?: state.message,
+                            color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        when (state.step) {
+                            TelegramAuthStep.PHONE -> {
+                                OutlinedTextField(phone, { phone = it }, label = { Text("Phone number (+880…)") },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                Button(onClick = { manager.submitPhone(phone) }, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+                            }
+                            TelegramAuthStep.CODE -> {
+                                OutlinedTextField(code, { code = it }, label = { Text("Telegram login code") },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                Button(onClick = { manager.submitCode(code) }, modifier = Modifier.fillMaxWidth()) { Text("Verify code") }
+                                TextButton(onClick = { manager.resendCode() }) { Text("Resend code") }
+                            }
+                            TelegramAuthStep.PASSWORD -> {
+                                OutlinedTextField(password, { password = it }, label = { Text("Two-step verification password") },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation())
+                                Button(onClick = { manager.submitPassword(password) }, modifier = Modifier.fillMaxWidth()) { Text("Verify password") }
+                            }
+                            TelegramAuthStep.EMAIL -> {
+                                OutlinedTextField(email, { email = it }, label = { Text("Email address") },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                Button(onClick = { manager.submitEmail(email) }, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+                            }
+                            TelegramAuthStep.EMAIL_CODE -> {
+                                OutlinedTextField(code, { code = it }, label = { Text("Email verification code") },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                Button(onClick = { manager.submitEmailCode(code) }, modifier = Modifier.fillMaxWidth()) { Text("Verify email code") }
+                            }
+                            TelegramAuthStep.REGISTRATION -> {
+                                OutlinedTextField(firstName, { firstName = it }, label = { Text("First name") },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                OutlinedTextField(lastName, { lastName = it }, label = { Text("Last name (optional)") },
+                                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                Button(onClick = { manager.register(firstName, lastName) }, modifier = Modifier.fillMaxWidth()) { Text("Create account") }
+                            }
+                            TelegramAuthStep.OTHER_DEVICE -> {
+                                Text("Confirm this login on a device where Telegram is already signed in:",
+                                    color = Muted, fontSize = 13.sp)
+                                SelectionContainer { Text(state.otherDeviceLink.orEmpty(), color = Mint, fontSize = 12.sp) }
+                            }
+                            TelegramAuthStep.READY -> {
+                                Text("Your Telegram session is saved locally. TDLib will restore it when Backgram opens again.",
+                                    color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
+                                TextButton(onClick = { manager.logOut() }) { Text("Log out") }
+                            }
+                            TelegramAuthStep.INITIALIZING, TelegramAuthStep.CLOSED ->
+                                CircularProgressIndicator(color = Mint, modifier = Modifier.size(26.dp))
+                            TelegramAuthStep.ERROR ->
+                                Text("Close and reopen Backgram after resolving the connection issue.",
+                                    color = Muted, fontSize = 13.sp)
+                        }
+                        state.error?.let {
+                            Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp, lineHeight = 18.sp)
+                        }
                     }
                 }
             }
             Column {
-                Text("ANDROID • PRIVATE CLOUD LIBRARY", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                Text("ANDROID • TELEGRAM-POWERED CLOUD LIBRARY", color = Muted, fontSize = 10.sp, letterSpacing = 1.1.sp)
                 Spacer(Modifier.height(8.dp))
-                Text("A careful start. Built for reliable recovery.", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
+                Text("Login codes and passwords are entered only inside Backgram.",
+                    color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp)
             }
         }
     }
