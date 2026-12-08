@@ -2,16 +2,18 @@
 
 Last updated: 2026-12-08
 
+APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. Commits and pull requests do not start builds or create artifacts. Do not dispatch a build until the user explicitly requests an APK.
+
 ## Project foundation
 
 - [x] Kotlin Android application module
 - [x] Jetpack Compose entry screen
 - [x] Android manifest and Internet permission
-- [x] Gradle configuration and CI workflow
+- [x] Gradle configuration and manual-only CI workflow
 - [x] Telegram authorization state model
 - [x] Telegram client interface boundary
 - [ ] Reproducible Gradle Wrapper scripts and wrapper JAR
-- [ ] First verified APK build
+- [ ] First verified APK build (run only when explicitly requested)
 
 ## Telegram proof of concept
 
