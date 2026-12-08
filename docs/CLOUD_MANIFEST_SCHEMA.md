@@ -33,7 +33,11 @@ The sum of chunk sizes must equal the original file size. Chunk offsets must be 
 
 Validation is structural. It does not contact Telegram, prove that a message still exists, or re-hash downloaded content. Those checks belong to the Telegram adapter and transfer engine.
 
-## JSON representation\n\n`CloudManifestJsonCodec.encode` validates before writing deterministic JSON in model-field order. `decode` uses strict JSON parsing, rejects unknown object keys and incorrect types, and validates the decoded manifest before returning it. Integer fields must be exact base-10 integers that fit their declared Kotlin type; fractional values, exponent notation, and overflow are rejected. Nullable fields are emitted explicitly as JSON `null`. Unknown future versions and older versions without a registered migration fail with `UnsupportedManifestSchemaException`; they are never silently interpreted as v1.\n\n## Commit and recovery contract
+## JSON representation
+
+`CloudManifestJsonCodec.encode` validates before writing deterministic JSON in model-field order. `decode` uses strict JSON parsing, rejects unknown object keys and incorrect types, and validates the decoded manifest before returning it. Integer fields must be exact base-10 integers that fit their declared Kotlin type; fractional values, exponent notation, and overflow are rejected. Nullable fields are emitted explicitly as JSON `null`. Unknown future versions and older versions without a registered migration fail with `UnsupportedManifestSchemaException`; they are never silently interpreted as v1.
+
+## Commit and recovery contract
 
 `SnapshotRecoveryCoordinator` writes an immutable candidate first, reads it back, checks exact payload equality, decodes and validates it, then publishes a separate commit marker as the commit point. Recovery scans markers newest-first and verifies marker fields, candidate revision, UTF-8 byte length, SHA-256, manifest schema, and revision lineage. Missing, corrupt, truncated, or uncommitted candidates are skipped; the newest earlier valid committed snapshot is returned. Never overwrite the only known-good snapshot in place. The `SnapshotStore` adapter must provide immutable candidate/marker records and read-after-write visibility; the Telegram implementation is still pending.
 
