@@ -28,7 +28,8 @@ APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. C
 - [x] Candidate-first snapshot publication with read-back verification and commit-marker-last protocol
 - [x] Recovery validates committed candidates and falls back to the newest previous valid snapshot
 - [ ] Telegram-backed snapshot discovery and retrieval
-- [ ] Incremental journal and replay
+- [x] Incremental journal model and deterministic revision-ordered replay with idempotency, gap detection, and safe folder deletion rules
+- [ ] Durable journal encoding/storage and Telegram-backed journal discovery
 
 ## Telegram proof of concept
 
