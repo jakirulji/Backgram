@@ -93,6 +93,9 @@ class TdLibManager(context: Context) {
                 mutableState.value = TelegramAuthUiState(message = "Preparing Telegram database…")
                 val request = TdApi.SetTdlibParameters().apply {
                     databaseDirectory = File(app.filesDir, "tdlib").absolutePath
+                    filesDirectory = File(app.filesDir, "tdlib/files").absolutePath
+                    useFileDatabase = true
+                    useChatInfoDatabase = true
                     useMessageDatabase = true
                     useSecretChats = false
                     apiId = BuildConfig.TELEGRAM_API_ID
