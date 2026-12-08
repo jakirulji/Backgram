@@ -113,14 +113,14 @@ private fun BackgramApp(manager: TdLibManager) {
                             TelegramAuthStep.CODE -> {
                                 OutlinedTextField(code, { code = it }, label = { Text("Telegram login code") },
                                     modifier = Modifier.fillMaxWidth(), singleLine = true)
-                                Button(onClick = { manager.submitCode(code) }, modifier = Modifier.fillMaxWidth()) { Text("Verify code") }
+                                Button(onClick = { manager.submitCode(code); code = "" }, modifier = Modifier.fillMaxWidth()) { Text("Verify code") }
                                 TextButton(onClick = { manager.resendCode() }) { Text("Resend code") }
                             }
                             TelegramAuthStep.PASSWORD -> {
                                 OutlinedTextField(password, { password = it }, label = { Text("Two-step verification password") },
                                     modifier = Modifier.fillMaxWidth(), singleLine = true,
                                     visualTransformation = PasswordVisualTransformation())
-                                Button(onClick = { manager.submitPassword(password) }, modifier = Modifier.fillMaxWidth()) { Text("Verify password") }
+                                Button(onClick = { manager.submitPassword(password); password = "" }, modifier = Modifier.fillMaxWidth()) { Text("Verify password") }
                             }
                             TelegramAuthStep.EMAIL -> {
                                 OutlinedTextField(email, { email = it }, label = { Text("Email address") },
@@ -130,7 +130,7 @@ private fun BackgramApp(manager: TdLibManager) {
                             TelegramAuthStep.EMAIL_CODE -> {
                                 OutlinedTextField(code, { code = it }, label = { Text("Email verification code") },
                                     modifier = Modifier.fillMaxWidth(), singleLine = true)
-                                Button(onClick = { manager.submitEmailCode(code) }, modifier = Modifier.fillMaxWidth()) { Text("Verify email code") }
+                                Button(onClick = { manager.submitEmailCode(code); code = "" }, modifier = Modifier.fillMaxWidth()) { Text("Verify email code") }
                             }
                             TelegramAuthStep.REGISTRATION -> {
                                 OutlinedTextField(firstName, { firstName = it }, label = { Text("First name") },
