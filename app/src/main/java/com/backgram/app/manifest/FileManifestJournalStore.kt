@@ -13,7 +13,7 @@ import java.security.MessageDigest
  * This store is process-local; do not share the directory between multiple Android processes.
  */
 class FileManifestJournalStore(rootDirectory: File) : ManifestJournalStore {
-    private val lock = Any()
+    private val lock = PROCESS_LOCK
     private val activeDirectory = File(rootDirectory, "active")
     private val archiveDirectory = File(rootDirectory, "archive")
     private val temporaryDirectory = File(rootDirectory, "tmp")
@@ -140,5 +140,6 @@ class FileManifestJournalStore(rootDirectory: File) : ManifestJournalStore {
         const val EXTENSION = ".json"
         const val TEMP_SUFFIX = "pending"
         val SHA256 = Regex("^[a-fA-F0-9]{64}$")
+        private val PROCESS_LOCK = Any()
     }
 }
