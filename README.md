@@ -25,7 +25,7 @@ The current application ID is com.backgram.app as a provisional development iden
 
 ## Telegram integration
 
-TDLib is integrated as the Telegram client layer using its generated Java/JNI API and a pinned Android AAR distribution (`io.github.tdlib-android:core:0.1.3`). The app handles TDLib authorization-state updates for phone number, login code, email, email code, two-step password, registration, QR/other-device confirmation, and logged-in state. Login codes and passwords are entered manually by the user; Backgram does not read SMS or notifications. Telegram controls which delivery methods are offered for each account.
+TDLib is integrated as the Telegram client layer using its generated Java/JNI API and a pinned Android AAR distribution (`io.github.tdlib-android:core:0.1.1`). The app handles TDLib authorization-state updates for phone number, login code, email, email code, two-step password, registration, QR/other-device confirmation, and logged-in state. Login codes and passwords are entered manually by the user; Backgram does not read SMS or notifications. Telegram controls which delivery methods are offered for each account.
 
 TDLib stores its local database under app-private storage. Backgram generates a random database key and encrypts that key at rest with Android Keystore AES-GCM. The TDLib package includes native libraries for arm64-v8a, armeabi-v7a, x86_64, and x86. The app still needs an actual Android build and device login test before this integration can be considered runtime-verified.
 
