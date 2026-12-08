@@ -93,6 +93,7 @@ class TdLibManager(context: Context) {
                     val request = TdApi.SetTdlibParameters().apply {
                         databaseDirectory = File(app.filesDir, "tdlib").absolutePath
                         filesDirectory = File(app.filesDir, "tdlib/files").absolutePath
+                        // TDLib 1.8.x accepts the database key in SetTdlibParameters.
                         databaseEncryptionKey = DatabaseKeyStore(app).getOrCreate()
                         useFileDatabase = true
                         useChatInfoDatabase = true
