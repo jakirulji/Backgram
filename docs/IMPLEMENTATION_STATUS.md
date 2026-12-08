@@ -12,6 +12,8 @@ APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. C
 - [x] Gradle configuration and manual-only CI workflow
 - [x] Telegram authorization state model
 - [x] Telegram client interface boundary
+- [x] Configurable, deterministic chunk-range planner
+- [x] Unit tests for chunk-planner boundaries and invalid input
 - [ ] Reproducible Gradle Wrapper scripts and wrapper JAR
 - [ ] First verified APK build (run only when explicitly requested)
 
