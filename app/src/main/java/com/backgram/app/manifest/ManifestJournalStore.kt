@@ -16,6 +16,12 @@ interface ManifestJournalStore {
 
     /** Returns every retained event; callers validate and order by revision before replay. */
     fun readAll(): List<ManifestJournalEntry>
+
+    /**
+     * Removes or archives events through [revision] only after the supplied snapshot marker
+     * has been verified as committed. Implementations must never compact beyond marker.revision.
+     */
+    fun compactThrough(revision: Long, committedSnapshot: SnapshotCommitMarker)
 }
 
 class ManifestJournalStoreException(message: String, cause: Throwable? = null) :
