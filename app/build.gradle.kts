@@ -11,12 +11,16 @@ val telegramSecrets = Properties().apply {
         secretsFile.inputStream().use(::load)
     }
 }
-val telegramApiId = telegramSecrets.getProperty("TELEGRAM_API_ID", "0").trim()
-val telegramApiHash = telegramSecrets.getProperty("TELEGRAM_API_HASH", "").trim()
+val telegramApiId = (System.getenv("TELEGRAM_API_ID") ?: telegramSecrets.getProperty("TELEGRAM_API_ID", "0")).trim()
+val telegramApiHash = (System.getenv("TELEGRAM_API_HASH") ?: telegramSecrets.getProperty("TELEGRAM_API_HASH", "")).trim()
 
 android {
     namespace = "com.backgram.app"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.backgram.app"
