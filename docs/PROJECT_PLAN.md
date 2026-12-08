@@ -2,7 +2,7 @@
 
 > **Product:** Backgram  
 > **Tagline (working):** Your files. One Telegram-backed space.  
-> **Status:** Planning / architecture definition  
+> **Status:** Architecture defined; first TDLib authorization integration committed (runtime validation pending)  
 > **Repository:** https://github.com/jakirulji/Backgram  
 > **Initial target:** Android, Telegram Free accounts  
 > **Document purpose:** Single source of truth for product scope, architecture, engineering decisions, risks, and delivery milestones.
@@ -703,3 +703,20 @@ These decisions must be resolved before the affected feature is finalized:
 5. Expand into the complete file manager and two-way sync only after the vertical slice passes.
 
 **Guiding rule:** prove the storage and recovery model first. A polished file-manager interface built on an unverified Telegram backend would create expensive rework and false confidence.
+
+
+---
+
+## 20. TDLib integration implementation update (2026-12-09)
+
+The repository now contains the first Android TDLib integration slice:
+
+- `app/build.gradle.kts` pins the community-maintained Android AAR distribution at `io.github.tdlib-android:core:0.1.1` (Maven Central release).
+- `TdLibManager` initializes the JNI client and handles TDLib authorization updates for database parameters, database encryption key, phone number, login code, email, email code, two-step password, registration, other-device confirmation, Premium-required state, and authorized session.
+- The Compose entry screen now presents the manual authentication steps and a logout action.
+- A random TDLib database key is stored encrypted with Android Keystore AES-GCM. The TDLib database itself stays under app-private internal storage.
+- Login codes and passwords are entered by the user. No SMS/notification-reading permission or OTP scraping is used.
+
+**Not yet verified:** no Gradle build, APK build, or real-device Telegram login has been run. This integration does not yet create/find the central private group, upload/download Telegram media, or store manifest snapshots/journal in Telegram. The community AAR distribution packages TDLib's native JNI library; TDLib itself remains the official Telegram library. Before public release, review the pinned AAR's provenance, checksums, licenses, and update policy.
+
+**Next technical sequence:** (1) build and fix compilation issues when explicitly requested, (2) validate login/session restore on a real device, (3) implement private group discovery/creation and permission checks, (4) implement Telegram-backed snapshot/journal persistence, and (5) implement chunk upload/download with resumable integrity checks.
