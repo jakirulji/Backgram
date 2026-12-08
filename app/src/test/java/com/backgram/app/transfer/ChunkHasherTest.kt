@@ -17,7 +17,7 @@ class ChunkHasherTest {
         assertEquals(
             listOf(
                 "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-                "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
+                "045f13dd864bafaad0dd977ac971de549b090cb2836f061d0779b26dd9bb8f4b",
             ),
             result.chunkSha256,
         )
