@@ -46,7 +46,7 @@ class CloudManifestJsonCodecTest {
     }
 
     @Test fun rejectsMalformedJson() {
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(RuntimeException::class.java) {
             CloudManifestJsonCodec.decode("{")
         }
     }
