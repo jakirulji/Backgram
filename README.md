@@ -25,9 +25,9 @@ The current application ID is com.backgram.app as a provisional development iden
 
 ## Telegram integration
 
-TDLib is the planned Telegram client layer. The app will follow TDLib's native authorization-state flow. When Telegram returns in-app code delivery, the user will manually enter that code in Backgram. Delivery options are controlled by Telegram; the app must not promise in-app delivery for every login.
+TDLib is integrated as the Telegram client layer using its generated Java/JNI API and a pinned Android AAR distribution (`io.github.tdlib-android:core:0.1.3`). The app handles TDLib authorization-state updates for phone number, login code, email, email code, two-step password, registration, QR/other-device confirmation, and logged-in state. Login codes and passwords are entered manually by the user; Backgram does not read SMS or notifications. Telegram controls which delivery methods are offered for each account.
 
-TDLib's native Android libraries are not vendored in this repository yet. They require a reproducible native build and ABI packaging step. No fake login or simulated Telegram connection is included.
+TDLib stores its local database under app-private storage. Backgram generates a random database key and encrypts that key at rest with Android Keystore AES-GCM. The TDLib package includes native libraries for arm64-v8a, armeabi-v7a, x86_64, and x86. The app still needs an actual Android build and device login test before this integration can be considered runtime-verified.
 
 ## Open decisions
 
@@ -43,3 +43,10 @@ TDLib's native Android libraries are not vendored in this repository yet. They r
 Build and validate a minimal TDLib Android integration: initialize TDLib, complete phone/code/password authorization, restore the session, and access a test private group. Only after this proof should chunked upload/download be treated as a working backend.
 
 See docs/PROJECT_PLAN.md for the product and architecture contract.
+
+
+## TDLib integration boundary
+
+The current integration initializes the native TDLib client, configures its app-private database, handles the authorization state machine, submits user-entered authentication values, restores an existing TDLib session, and retrieves the signed-in user's profile. It does not yet create or select Backgram's private storage group, upload/download file chunks, or persist the cloud manifest to Telegram. Those are the next milestones after validating login on a real device.
+
+The native TDLib package is a community-maintained Android binary distribution of TDLib; TDLib itself is the official Telegram client library. Review the pinned package's upstream provenance and licenses before a public release. The Telegram API ID/hash are compiled into the app through BuildConfig; although kept out of the Git repository as CI secrets, an app API hash is not a server-side secret and can be extracted from a distributed APK.
