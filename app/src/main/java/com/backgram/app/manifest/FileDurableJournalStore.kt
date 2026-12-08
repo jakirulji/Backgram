@@ -5,6 +5,7 @@ import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -23,7 +24,7 @@ interface DurableJournalStore {
  * Corrupt files fail closed; they are never silently discarded.
  */
 class FileDurableJournalStore(private val directory: File) : DurableJournalStore {
-    private val processLock = ReentrantLock()
+    private val processLock = LOCKS.computeIfAbsent(directory.canonicalPath) { ReentrantLock() }
 
     init {
         require(directory.exists() || directory.mkdirs()) { "Unable to create journal directory" }
@@ -100,6 +101,7 @@ class FileDurableJournalStore(private val directory: File) : DurableJournalStore
     private companion object {
         const val EXTENSION = ".journal.json"
         const val LOCK_FILE = ".journal.lock"
+        val LOCKS = ConcurrentHashMap<String, ReentrantLock>()
     }
 }
 
