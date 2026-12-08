@@ -2,7 +2,6 @@ package com.backgram.app.telegram
 
 import android.content.Context
 import android.os.Build
-import android.util.Base64
 import com.backgram.app.BuildConfig
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
@@ -11,7 +10,6 @@ import java.io.FileOutputStream
 import java.security.Key
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
@@ -91,27 +89,25 @@ class TdLibManager(context: Context) {
         when (auth) {
             is TdApi.AuthorizationStateWaitTdlibParameters -> {
                 mutableState.value = TelegramAuthUiState(message = "Preparing Telegram database…")
-                val request = TdApi.SetTdlibParameters().apply {
-                    databaseDirectory = File(app.filesDir, "tdlib").absolutePath
-                    filesDirectory = File(app.filesDir, "tdlib/files").absolutePath
-                    useFileDatabase = true
-                    useChatInfoDatabase = true
-                    useMessageDatabase = true
-                    useSecretChats = false
-                    apiId = BuildConfig.TELEGRAM_API_ID
-                    apiHash = BuildConfig.TELEGRAM_API_HASH
-                    systemLanguageCode = Locale.getDefault().toLanguageTag()
-                    deviceModel = Build.MODEL ?: "Android"
-                    systemVersion = Build.VERSION.RELEASE ?: "Android"
-                    applicationVersion = BuildConfig.VERSION_NAME
-                }
-                send(request, "Initializing TDLib…")
-            }
-            is TdApi.AuthorizationStateWaitEncryptionKey -> {
                 try {
-                    send(TdApi.CheckDatabaseEncryptionKey(DatabaseKeyStore(app).getOrCreate()), "Unlocking encrypted Telegram database…")
+                    val request = TdApi.SetTdlibParameters().apply {
+                        databaseDirectory = File(app.filesDir, "tdlib").absolutePath
+                        filesDirectory = File(app.filesDir, "tdlib/files").absolutePath
+                        databaseEncryptionKey = DatabaseKeyStore(app).getOrCreate()
+                        useFileDatabase = true
+                        useChatInfoDatabase = true
+                        useMessageDatabase = true
+                        useSecretChats = false
+                        apiId = BuildConfig.TELEGRAM_API_ID
+                        apiHash = BuildConfig.TELEGRAM_API_HASH
+                        systemLanguageCode = java.util.Locale.getDefault().toLanguageTag()
+                        deviceModel = Build.MODEL ?: "Android"
+                        systemVersion = Build.VERSION.RELEASE ?: "Android"
+                        applicationVersion = BuildConfig.VERSION_NAME
+                    }
+                    send(request, "Initializing TDLib…")
                 } catch (t: Throwable) {
-                    fatal("Could not unlock local Telegram database: ${t.message}")
+                    fatal("Could not prepare encrypted Telegram database: ${t.message}")
                 }
             }
             is TdApi.AuthorizationStateWaitPhoneNumber -> mutableState.value = TelegramAuthUiState(TelegramAuthStep.PHONE, "Enter your Telegram phone number")
@@ -141,7 +137,7 @@ class TdLibManager(context: Context) {
         }
     }
 
-    private fun send(function: TdApi.Function, label: String) {
+    private fun send(function: TdApi.Function<*>, label: String) {
         val active = client
         if (active == null) { error("Telegram client is not ready. Restart Backgram and try again."); return }
         mutableState.value = mutableState.value.copy(message = label, error = null)
@@ -170,7 +166,7 @@ private class DatabaseKeyStore(context: Context) {
     private val file = File(context.filesDir, "tdlib/database-key.enc")
     private val alias = "backgram.tdlib.database-key.v1"
 
-    @Synchronized fun getOrCreate(): String {
+    @Synchronized fun getOrCreate(): ByteArray {
         if (file.exists()) return decrypt(file.readBytes())
         val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -180,17 +176,16 @@ private class DatabaseKeyStore(context: Context) {
         val pending = File(file.parentFile, file.name + ".pending")
         FileOutputStream(pending).use { it.write(payload); it.flush(); it.fd.sync() }
         if (!pending.renameTo(file)) { pending.delete(); throw IllegalStateException("Unable to save encrypted database key") }
-        return Base64.encodeToString(raw, Base64.NO_WRAP)
+        return raw
     }
 
-    private fun decrypt(data: ByteArray): String {
+    private fun decrypt(data: ByteArray): ByteArray {
         require(data.isNotEmpty())
         val size = data[0].toInt() and 0xff
         require(size in 12..16 && data.size > size + 1)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(128, data.copyOfRange(1, size + 1)))
-        val raw = cipher.doFinal(data.copyOfRange(size + 1, data.size))
-        return Base64.encodeToString(raw, Base64.NO_WRAP)
+        return cipher.doFinal(data.copyOfRange(size + 1, data.size))
     }
 
     private fun keystoreKey(): Key {
