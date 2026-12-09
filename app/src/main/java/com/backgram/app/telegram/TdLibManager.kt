@@ -30,6 +30,7 @@ data class TelegramAuthUiState(
 )
 
 data class CloudGroupUiState(
+    val isChecking: Boolean = false,
     val isCreating: Boolean = false,
     val chatId: Long? = null,
     val title: String? = null,
@@ -105,7 +106,7 @@ class TdLibManager(context: Context) {
             mutableCloudGroup.value = mutableCloudGroup.value.copy(error = "Connect your Telegram account first.")
             return
         }
-        if (mutableCloudGroup.value.chatId != null || mutableCloudGroup.value.isCreating) return
+        if (mutableCloudGroup.value.chatId != null || mutableCloudGroup.value.isCreating || mutableCloudGroup.value.isChecking) return
         mutableCloudGroup.value = CloudGroupUiState(isCreating = true)
         val request = TdApi.CreateNewSupergroupChat(
             "Backgram Cloud",
@@ -159,7 +160,8 @@ class TdLibManager(context: Context) {
     private fun restoreSavedCloudGroup() {
         val savedId = cloudPreferences.getLong("chat_id", 0L)
         if (savedId == 0L) return
-        val active = client ?: return
+        mutableCloudGroup.value = CloudGroupUiState(isChecking = true)
+        val active = client ?: run { mutableCloudGroup.value = CloudGroupUiState(); return }
         active.send(TdApi.GetChat(savedId), object : Client.ResultHandler {
             override fun onResult(result: TdApi.Object) {
                 when (result) {
