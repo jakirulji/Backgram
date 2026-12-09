@@ -65,6 +65,7 @@ private object BackgramRuntime {
 @Composable
 private fun BackgramApp(manager: TdLibManager) {
     val state by manager.state.collectAsState()
+    val cloudGroup by manager.cloudGroupState.collectAsState()
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -147,6 +148,40 @@ private fun BackgramApp(manager: TdLibManager) {
                             TelegramAuthStep.READY -> {
                                 Text("Your Telegram session is saved locally. TDLib will restore it when Backgram opens again.",
                                     color = Muted, fontSize = 13.sp, lineHeight = 20.sp)
+                                Spacer(Modifier.height(8.dp))
+                                when {
+                                    cloudGroup.chatId != null -> {
+                                        Text("PRIVATE CLOUD GROUP READY", color = Mint, fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                        Text(cloudGroup.title ?: "Backgram Cloud", color = Color.White,
+                                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Group ID: ${cloudGroup.chatId}", color = Muted, fontSize = 12.sp)
+                                        Text("This device has saved the group reference. Cross-device group recovery is the next implementation step.",
+                                            color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                                    }
+                                    cloudGroup.isChecking -> {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            CircularProgressIndicator(color = Mint, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            Text("Checking saved cloud group…", Modifier.padding(start = 10.dp), color = Muted, fontSize = 13.sp)
+                                        }
+                                    }
+                                    cloudGroup.isCreating -> {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            CircularProgressIndicator(color = Mint, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            Text("Creating your private cloud group…", Modifier.padding(start = 10.dp), color = Muted, fontSize = 13.sp)
+                                        }
+                                    }
+                                    else -> {
+                                        Text("Create one private Telegram supergroup as your Backgram cloud container. Backgram will keep folders virtual inside this single group.",
+                                            color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                                        Button(onClick = { manager.createCloudGroup() }, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Create private cloud group")
+                                        }
+                                    }
+                                }
+                                cloudGroup.error?.let {
+                                    Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp, lineHeight = 18.sp)
+                                }
                                 TextButton(onClick = { manager.logOut() }) { Text("Log out") }
                             }
                             TelegramAuthStep.INITIALIZING, TelegramAuthStep.CLOSED ->
