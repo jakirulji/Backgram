@@ -48,7 +48,9 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 - [x] Telegram-backed commit-marker publication and discovery
 - [x] App action to restore the latest valid cloud snapshot or initialize revision 1 when no committed snapshot exists
 - [ ] Device-test Telegram snapshot publish/read-back/recovery and second-device restore
-- [ ] Telegram-backed journal discovery and cloud persistence
+- [x] Initial Telegram message-backed journal adapter with chunked immutable payloads, commit records, read-back verification, and compaction watermarks (not compiled/device-tested; cross-device concurrent append is not transactionally serialized)
+- [ ] Device-test Telegram journal append/read/idempotent retry/compaction and interrupted multi-part writes
+- [ ] Resolve distributed revision-conflict handling before enabling multi-device writes
 - [ ] Registered migration path for older schema versions (none exist yet)
 
 ## Transfer foundation
@@ -110,3 +112,16 @@ Added `TdLibSnapshotStore`, a message-backed implementation of the existing `Sna
 - Blocking storage operations run on a dedicated worker thread, not the Android main thread.
 
 **Not yet verified:** this code has not been Gradle-compiled or exercised against the user's Telegram group. Second-device recovery, Telegram message-length behavior, long-history pagination, timeout/flood-wait handling, and the TDLib generated API compatibility still require build and device tests. The journal is still local-only; file bytes are not uploaded. Do not treat cloud storage as production-ready.
+
+
+## Telegram journal storage implementation update (2026-12-10)
+
+Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementation of `ManifestJournalStore`:
+
+- Journal JSON is Base64-encoded and split into bounded message parts with entry ID, revision, part index/count, and SHA-256 metadata.
+- A separate commit record makes an entry visible only after all payload parts have been published.
+- Reads reassemble committed entries, validate payload hashes and metadata, reject conflicting duplicate parts/revisions, and return entries above the latest compaction watermark.
+- Compaction writes a verified-snapshot watermark record instead of deleting Telegram messages, preserving recoverability and audit history.
+- Append performs read-before-write conflict checks and read-back verification; identical retries are accepted.
+
+**Critical limitations:** this adapter has not been Gradle-compiled or device-tested. Telegram does not provide a transaction or compare-and-swap primitive for this protocol; concurrent appends from two devices can race on the same revision. The implementation detects conflicting committed revisions and fails closed, but it does not yet provide distributed serialization. It is not wired into a user-facing file/folder mutation flow, and the snapshot/journal stores still need an end-to-end recovery test. Do not rely on this for valuable data yet.
