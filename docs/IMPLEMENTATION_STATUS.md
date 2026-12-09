@@ -2,64 +2,93 @@
 
 Last updated: 2026-12-09
 
-APK builds are manual-only via the GitHub Actions `workflow_dispatch` trigger. Commits and pull requests do not start builds or create artifacts. Do not dispatch a build until the user explicitly requests an APK.
+APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do not create artifacts. Do not dispatch a build unless the user explicitly asks for an APK.
 
 ## Project foundation
 
-- [x] Kotlin Android application module
-- [x] Jetpack Compose entry screen
+- [x] Kotlin Android application module and Jetpack Compose entry screen
 - [x] Android manifest and Internet permission
 - [x] Gradle configuration and manual-only CI workflow
-- [x] Telegram authorization state model
-- [x] Telegram client interface boundary
-- [x] Configurable, deterministic chunk-range planner
-- [x] Bounded-memory per-chunk and whole-file SHA-256 hashing
-- [x] Unit tests for chunk-planner boundaries, invalid input, and hash verification
-- [x] Versioned cloud manifest data model (schema v1)
-- [x] Structural manifest validation for folders, files, chunks, and Telegram references
-- [x] Manifest validation unit tests
+- [x] TDLib Android AAR/JNI integration
+- [x] Encrypted app-private TDLib database key using Android Keystore AES-GCM
+- [x] Native TDLib authorization state handling
+- [x] Phone, code, 2-step password, email, email-code, registration, and other-device authorization UI
+- [x] Real Telegram login confirmed by the user on a physical device
+- [ ] Verify TDLib session restoration after force-stop/relaunch and verify logout/re-login
 - [ ] Reproducible Gradle Wrapper scripts and wrapper JAR
-- [ ] First verified APK build (run only when explicitly requested)
+- [ ] First verified APK build (only when explicitly requested)
+
+## Telegram cloud container
+
+- [x] Create one standard supergroup (not a broadcast channel) through TDLib
+- [x] Use one fixed Backgram Cloud group title and disable message auto-delete
+- [x] Save the created chat ID/title locally and validate the saved chat with TDLib on app restart
+- [x] Prevent repeated group creation while a saved group lookup or creation is in progress
+- [ ] Device-test private-group creation with the user's Telegram account
+- [ ] Discover the same Backgram group from Telegram on a second device/reinstall
+- [ ] Validate group permissions, ownership/admin rights, and continued accessibility
+- [ ] Handle deleted, migrated, or inaccessible cloud groups with a recovery flow
+
+**Current limitation:** the group reference is stored only in app-local preferences. It is not yet recoverable after reinstall or on another device. Cross-device discovery is the next task. No files or manifest data are uploaded yet.
 
 ## Cloud manifest and recovery
 
-- [x] Deterministic schema-v1 JSON encoding/decoding with strict field/type/integer validation and explicit unsupported-schema rejection
-- [ ] Registered migration path for older schema versions (none exist yet)
+- [x] Versioned cloud manifest data model (schema v1)
+- [x] Deterministic schema-v1 JSON encoding/decoding with strict field/type/integer validation
+- [x] Structural manifest validation for folders, files, chunks, and Telegram references
 - [x] Candidate-first snapshot publication with read-back verification and commit-marker-last protocol
 - [x] Recovery validates committed candidates and falls back to the newest previous valid snapshot
-- [ ] Telegram-backed snapshot discovery and retrieval
-- [x] Incremental journal model and deterministic revision-ordered replay with idempotency, gap detection, and safe folder deletion rules
-- [x] Deterministic strict journal JSON codec and append-only storage contract
+- [x] Incremental journal model and deterministic revision-ordered replay with idempotency and gap detection
+- [x] Strict journal JSON codec and append-only storage contract
 - [x] File-backed durable journal adapter with fsynced staged writes, locking, corruption detection, and idempotent append
 - [x] Compaction gate verifies the exact committed snapshot before deleting covered local journal entries
-- [x] Durable journal storage unit tests authored (not yet executed)
+- [ ] Telegram-backed snapshot discovery and retrieval
 - [ ] Telegram-backed journal discovery and cloud persistence
+- [ ] Registered migration path for older schema versions (none exist yet)
 
-## Telegram proof of concept
+## Transfer foundation
 
-- [ ] Obtain Backgram Telegram API application credentials from my.telegram.org
-- [ ] Build TDLib native libraries for supported Android ABIs
-- [ ] Package TDLib JNI classes and native libraries
-- [ ] Initialize TDLib with an app-private database directory and a user-provided database encryption key
-- [ ] Map updateAuthorizationState into TelegramAuthState
-- [ ] Implement phone number, Telegram in-app code, supported fallback, and 2-step password screens
-- [ ] Verify session restoration and logout
-- [ ] Discover and validate the Backgram private supergroup
+- [x] Configurable deterministic chunk-range planner
+- [x] Bounded-memory per-chunk and whole-file SHA-256 hashing
+- [x] Unit tests authored for chunk-planner boundaries, invalid input, and hash verification
+- [ ] Verify current Telegram Free account upload/download limits and safe chunk size using real TDLib behavior
+- [ ] Telegram media upload/download adapter
+- [ ] Resumable, idempotent chunk transfer with persisted checkpoints
+- [ ] Whole-file reconstruction and integrity verification on device
+
+## Synchronization and file manager
+
+- [ ] Local file browsing through SAF/MediaStore
+- [ ] Virtual folder tree UI
+- [ ] Room database integration
+- [ ] Two-way sync engine and conflict handling
+- [ ] WorkManager transfer queue and foreground transfer UX
+- [ ] Restore catalogue on a second device using the same Telegram account
+
+## Security and release
+
+- [ ] Decide and implement client-side encryption and recovery-key UX
+- [ ] Cloud manifest authenticity/integrity protection
+- [ ] Safe deletion policy (cloud-retain default until user confirms otherwise)
+- [ ] Permission, privacy, and data-retention explanations
+- [ ] End-to-end device testing and release verification
 
 ## Current development configuration
 
-- Application ID: com.backgram.app (provisional; confirm before public release)
-- minSdk: 26 (provisional; validate against TDLib/device requirements)
+- Application ID: `com.backgram.app` (provisional; confirm before public release)
+- minSdk: 26
 - compileSdk / targetSdk: 37
 - Java toolchain: 17
 - Android Gradle Plugin: 9.4.0
 - Gradle distribution: 9.6.0
-- Compose BOM: 2026.12.00
+- TDLib Android dependency: `io.github.tdlib-android:core:0.1.1`
 
-## Important implementation notes
+## Engineering notes
 
-TDLib is asynchronous and authorization is driven by updateAuthorizationState. The app must process TDLib updates in order and must not guess which verification-code delivery method Telegram has selected. The user manually enters the code in Backgram.
+TDLib is asynchronous and authorization is driven by `updateAuthorizationState`. Login codes and 2-step passwords are entered by the user in Backgram; the app must not scrape Telegram notifications or SMS.
 
-TDLib's Android native build is a separate engineering task; the current repository contains only the application-side interface contract, not a working Telegram client. No API credentials, authentication secrets, or signing keys belong in source control.
+The current cloud-group setup creates a non-broadcast supergroup and stores its chat ID locally. A Telegram login alone does not yet restore the group reference after reinstall; discovery/recovery must be implemented before the cloud container can be considered recoverable.
 
-See PROJECT_PLAN.md for product decisions, sync design, chunking, recovery, and release criteria.
+No API credentials, authentication codes, 2-step passwords, or signing keys belong in source control.
+
+See `PROJECT_PLAN.md` for product decisions, sync design, chunking, recovery, and release criteria.
