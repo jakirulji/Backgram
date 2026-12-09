@@ -29,10 +29,20 @@ data class TelegramAuthUiState(
     val displayName: String? = null,
 )
 
+data class CloudGroupUiState(
+    val isCreating: Boolean = false,
+    val chatId: Long? = null,
+    val title: String? = null,
+    val error: String? = null,
+)
+
 class TdLibManager(context: Context) {
     private val app = context.applicationContext
     private val mutableState = MutableStateFlow(TelegramAuthUiState())
     val state: StateFlow<TelegramAuthUiState> = mutableState.asStateFlow()
+    private val cloudPreferences = app.getSharedPreferences("backgram_cloud", Context.MODE_PRIVATE)
+    private val mutableCloudGroup = MutableStateFlow(CloudGroupUiState())
+    val cloudGroupState: StateFlow<CloudGroupUiState> = mutableCloudGroup.asStateFlow()
     @Volatile private var client: Client? = null
     @Volatile private var started = false
 
@@ -83,7 +93,91 @@ class TdLibManager(context: Context) {
         send(TdApi.RegisterUser(first.trim(), last.trim(), false), "Registering Telegram account…")
     }
     fun resendCode() = send(TdApi.ResendAuthenticationCode(), "Requesting another code…")
-    fun logOut() = send(TdApi.LogOut(), "Signing out…")
+    fun logOut() {
+        cloudPreferences.edit().remove("chat_id").remove("chat_title").apply()
+        mutableCloudGroup.value = CloudGroupUiState()
+        send(TdApi.LogOut(), "Signing out…")
+    }
+
+    /** Creates the single private supergroup used as Backgram's Telegram cloud container. */
+    fun createCloudGroup() {
+        if (mutableState.value.step != TelegramAuthStep.READY) {
+            mutableCloudGroup.value = mutableCloudGroup.value.copy(error = "Connect your Telegram account first.")
+            return
+        }
+        if (mutableCloudGroup.value.chatId != null || mutableCloudGroup.value.isCreating) return
+        mutableCloudGroup.value = CloudGroupUiState(isCreating = true)
+        val request = TdApi.CreateNewSupergroupChat(
+            "Backgram Cloud",
+            false,
+            false,
+            "Private cloud storage for Backgram. Do not delete messages manually.",
+            null,
+            0,
+            false
+        )
+        val active = client
+        if (active == null) {
+            mutableCloudGroup.value = CloudGroupUiState(error = "Telegram client is not ready. Reopen Backgram and try again.")
+            return
+        }
+        try {
+            active.send(request, object : Client.ResultHandler {
+                override fun onResult(result: TdApi.Object) {
+                    when (result) {
+                        is TdApi.Chat -> {
+                            val type = result.type
+                            if (type !is TdApi.ChatTypeSupergroup || type.isChannel) {
+                                mutableCloudGroup.value = CloudGroupUiState(
+                                    error = "Telegram did not return a standard supergroup. No cloud group was saved."
+                                )
+                                return
+                            }
+                            cloudPreferences.edit()
+                                .putLong("chat_id", result.id)
+                                .putString("chat_title", result.title)
+                                .apply()
+                            mutableCloudGroup.value = CloudGroupUiState(
+                                chatId = result.id,
+                                title = result.title
+                            )
+                        }
+                        is TdApi.Error -> mutableCloudGroup.value = CloudGroupUiState(
+                            error = "Telegram error ${result.code}: ${result.message}"
+                        )
+                        else -> mutableCloudGroup.value = CloudGroupUiState(
+                            error = "Unexpected Telegram response while creating the cloud group."
+                        )
+                    }
+                }
+            })
+        } catch (t: Throwable) {
+            mutableCloudGroup.value = CloudGroupUiState(error = t.message ?: "Could not create the Backgram cloud group.")
+        }
+    }
+
+    private fun restoreSavedCloudGroup() {
+        val savedId = cloudPreferences.getLong("chat_id", 0L)
+        if (savedId == 0L) return
+        val active = client ?: return
+        active.send(TdApi.GetChat(savedId), object : Client.ResultHandler {
+            override fun onResult(result: TdApi.Object) {
+                when (result) {
+                    is TdApi.Chat -> {
+                        val type = result.type
+                        if (type is TdApi.ChatTypeSupergroup && !type.isChannel) {
+                            mutableCloudGroup.value = CloudGroupUiState(chatId = result.id, title = result.title)
+                        } else {
+                            mutableCloudGroup.value = CloudGroupUiState(error = "The saved Backgram cloud group is no longer a standard supergroup.")
+                        }
+                    }
+                    is TdApi.Error -> mutableCloudGroup.value = CloudGroupUiState(
+                        error = "Saved cloud group is unavailable (${result.code}): ${result.message}"
+                    )
+                }
+            }
+        })
+    }
 
     private fun onAuthorizationState(auth: TdApi.AuthorizationState) {
         when (auth) {
@@ -122,6 +216,7 @@ class TdLibManager(context: Context) {
             is TdApi.AuthorizationStateWaitPremiumPurchase -> fatal("Telegram says a Premium purchase is required for this account.")
             is TdApi.AuthorizationStateReady -> {
                 mutableState.value = TelegramAuthUiState(TelegramAuthStep.READY, "Telegram account connected")
+                restoreSavedCloudGroup()
                 client?.send(TdApi.GetMe(), object : Client.ResultHandler {
                     override fun onResult(result: TdApi.Object) {
                         if (result is TdApi.User) {
