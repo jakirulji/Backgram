@@ -6,7 +6,7 @@ Backgram is an Android-first file manager with a Telegram-backed cloud library. 
 
 ## Current status
 
-The Android project foundation, TDLib sign-in, private cloud-group setup/discovery, and an initial Telegram-backed snapshot/restore path are implemented. The snapshot path still needs compilation and real-device/second-device verification; journal persistence and file transfers remain future milestones.
+The Android project foundation, TDLib sign-in, private cloud-group setup/discovery, and initial Telegram-backed snapshot and journal storage adapters are implemented. Both storage adapters still need compilation and real-device/second-device verification. Journal writes do not yet have distributed concurrency control, and file transfers remain future work.
 
 ## Technology baseline
 
