@@ -44,7 +44,10 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 - [x] Strict journal JSON codec and append-only storage contract
 - [x] File-backed durable journal adapter with fsynced staged writes, locking, corruption detection, and idempotent append
 - [x] Compaction gate verifies the exact committed snapshot before deleting covered local journal entries
-- [ ] Telegram-backed snapshot discovery and retrieval
+- [x] Telegram message-backed snapshot candidate publication and retrieval adapter (chunked text records, Base64 payload, SHA-256 verification)
+- [x] Telegram-backed commit-marker publication and discovery
+- [x] App action to restore the latest valid cloud snapshot or initialize revision 1 when no committed snapshot exists
+- [ ] Device-test Telegram snapshot publish/read-back/recovery and second-device restore
 - [ ] Telegram-backed journal discovery and cloud persistence
 - [ ] Registered migration path for older schema versions (none exist yet)
 
@@ -94,3 +97,16 @@ The current cloud-group setup creates a non-broadcast supergroup and stores its 
 No API credentials, authentication codes, 2-step passwords, or signing keys belong in source control.
 
 See `PROJECT_PLAN.md` for product decisions, sync design, chunking, recovery, and release criteria.
+
+
+## Telegram snapshot storage implementation update (2026-12-09)
+
+Added `TdLibSnapshotStore`, a message-backed implementation of the existing `SnapshotStore` contract:
+
+- Snapshot candidate JSON is UTF-8 encoded, Base64 encoded, and split into conservative 2,400-character message parts with revision/index/count/SHA-256 metadata.
+- Commit markers are separate versioned Backgram messages. The existing `SnapshotRecoveryCoordinator` retains candidate-first publication, read-back verification, marker-last commit, and newest-valid fallback.
+- Telegram history is paged through TDLib and only messages with the Backgram snapshot prefix are parsed.
+- The app now exposes an explicit Initialize / Restore Cloud Catalogue action. It restores a committed snapshot if present, otherwise creates an empty revision-1 catalogue.
+- Blocking storage operations run on a dedicated worker thread, not the Android main thread.
+
+**Not yet verified:** this code has not been Gradle-compiled or exercised against the user's Telegram group. Second-device recovery, Telegram message-length behavior, long-history pagination, timeout/flood-wait handling, and the TDLib generated API compatibility still require build and device tests. The journal is still local-only; file bytes are not uploaded. Do not treat cloud storage as production-ready.
