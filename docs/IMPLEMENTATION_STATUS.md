@@ -24,12 +24,14 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 - [x] Use one fixed Backgram Cloud group title and disable message auto-delete
 - [x] Save the created chat ID/title locally and validate the saved chat with TDLib on app restart
 - [x] Prevent repeated group creation while a saved group lookup or creation is in progress
+- [x] Search the signed-in Telegram account for an existing exact-title Backgram Cloud supergroup on a fresh installation
+- [x] Persist a uniquely matched discovered group ID locally; refuse ambiguous multiple matches
 - [ ] Device-test private-group creation with the user's Telegram account
-- [ ] Discover the same Backgram group from Telegram on a second device/reinstall
+- [ ] Device-test discovery on a second install using the same Telegram account
 - [ ] Validate group permissions, ownership/admin rights, and continued accessibility
 - [ ] Handle deleted, migrated, or inaccessible cloud groups with a recovery flow
 
-**Current limitation:** the group reference is stored only in app-local preferences. It is not yet recoverable after reinstall or on another device. Cross-device discovery is the next task. No files or manifest data are uploaded yet.
+**Current limitation:** cross-install discovery is implemented using TDLib's server-side chat search for the exact title `Backgram Cloud`, followed by chat-type and exact-title validation. It has not yet been verified on a second installation. The group reference is still cached locally after discovery. No files or manifest data are uploaded yet.
 
 ## Cloud manifest and recovery
 
