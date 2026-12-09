@@ -3,6 +3,9 @@ package com.backgram.app.telegram
 import android.content.Context
 import android.os.Build
 import com.backgram.app.BuildConfig
+import com.backgram.app.manifest.CloudManifest
+import com.backgram.app.manifest.SnapshotRecoveryCoordinator
+import com.backgram.app.manifest.TdLibSnapshotStore
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -29,8 +32,7 @@ data class TelegramAuthUiState(
     val displayName: String? = null,
 )
 
-data class CloudGroupUiState(
-    val isChecking: Boolean = false,
+data class CloudManifestUiState(\n    val isWorking: Boolean = false,\n    val revision: Long? = null,\n    val message: String? = null,\n    val error: String? = null,\n)\n\ndata class CloudGroupUiState(\n    val isChecking: Boolean = false,
     val isDiscovering: Boolean = false,
     val isCreating: Boolean = false,
     val notFound: Boolean = false,
@@ -45,8 +47,7 @@ class TdLibManager(context: Context) {
     val state: StateFlow<TelegramAuthUiState> = mutableState.asStateFlow()
     private val cloudPreferences = app.getSharedPreferences("backgram_cloud", Context.MODE_PRIVATE)
     private val mutableCloudGroup = MutableStateFlow(CloudGroupUiState())
-    val cloudGroupState: StateFlow<CloudGroupUiState> = mutableCloudGroup.asStateFlow()
-    @Volatile private var client: Client? = null
+    val cloudGroupState: StateFlow<CloudGroupUiState> = mutableCloudGroup.asStateFlow()\n    private val mutableManifestState = MutableStateFlow(CloudManifestUiState())\n    val manifestState: StateFlow<CloudManifestUiState> = mutableManifestState.asStateFlow()\n    @Volatile private var manifestOperationRunning = false\n    @Volatile private var client: Client? = null
     @Volatile private var started = false
     @Volatile private var cloudDiscoveryStarted = false
 
@@ -167,6 +168,52 @@ class TdLibManager(context: Context) {
     private fun saveCloudGroup(chat: TdApi.Chat) {
         cloudPreferences.edit().putLong("chat_id", chat.id).putString("chat_title", chat.title).apply()
         mutableCloudGroup.value = CloudGroupUiState(chatId = chat.id, title = chat.title)
+    }
+
+
+    /** Reads the committed cloud catalogue, creating revision 1 only when none exists. */
+    fun restoreOrInitializeCloudManifest() {
+        val chatId = mutableCloudGroup.value.chatId
+        val active = client
+        if (mutableState.value.step != TelegramAuthStep.READY || chatId == null || active == null) {
+            mutableManifestState.value = CloudManifestUiState(error = "Connect Telegram and select the Backgram Cloud group first.")
+            return
+        }
+        synchronized(this) {
+            if (manifestOperationRunning) return
+            manifestOperationRunning = true
+        }
+        mutableManifestState.value = CloudManifestUiState(isWorking = true, message = "Reading cloud catalogue…")
+        Thread {
+            try {
+                val store = TdLibSnapshotStore(active, chatId)
+                val recovery = SnapshotRecoveryCoordinator(store)
+                val restored = recovery.recover().snapshot
+                val manifest = if (restored != null) {
+                    restored.manifest
+                } else {
+                    val initial = CloudManifest(
+                        revision = 1L,
+                        parentRevision = null,
+                        createdAtEpochMillis = System.currentTimeMillis(),
+                        folders = emptyList(),
+                        files = emptyList(),
+                    )
+                    recovery.publish(initial)
+                    initial
+                }
+                mutableManifestState.value = CloudManifestUiState(
+                    revision = manifest.revision,
+                    message = if (restored == null) "New cloud catalogue initialized." else "Cloud catalogue restored and verified."
+                )
+            } catch (t: Throwable) {
+                mutableManifestState.value = CloudManifestUiState(
+                    error = t.message ?: "Cloud catalogue operation failed."
+                )
+            } finally {
+                synchronized(this) { manifestOperationRunning = false }
+            }
+        }.apply { name = "Backgram-CloudManifest"; isDaemon = true }.start()
     }
 
     /** Creates the single private supergroup used as Backgram's Telegram cloud container. */
