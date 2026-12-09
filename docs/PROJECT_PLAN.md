@@ -733,3 +733,17 @@ The Android app now attempts to recover the existing cloud container when a Tele
 - Shows a create option only after the search completes with no matching group; search failures offer a retry instead of silently creating a duplicate.
 
 **Not yet verified:** the user has not yet tested a fresh install on a second device. Server-side chat search is an account-scoped discovery mechanism, not a substitute for testing group membership/access after reinstall. Telegram-backed manifest and file storage are still not implemented.
+
+
+---
+
+## 22. Telegram snapshot persistence implementation update (2026-12-09)
+
+The first Telegram-backed catalogue snapshot path has been added:
+
+- `TdLibSnapshotStore` implements the existing immutable `SnapshotStore` boundary using Backgram-prefixed Telegram text messages.
+- Candidate JSON is Base64-encoded and split into conservative message-sized parts. Each part carries revision, index, count, and the full payload SHA-256.
+- Snapshot commit markers are stored as separate messages. The existing coordinator verifies candidate read-back before publishing the marker and recovers the newest valid committed snapshot.
+- The app now provides an explicit action to restore the cloud catalogue or initialize an empty revision-1 catalogue.
+
+This is an initial implementation, not a verified release feature. It still needs a Gradle compile, real-group publish/read-back testing, and second-device restore testing. The journal is not yet persisted to Telegram, and no file content upload/download exists. Message history pagination and flood-wait behavior also need device validation before relying on this store for valuable data.
