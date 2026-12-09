@@ -42,7 +42,11 @@ class TdLibSnapshotStore(
         if (records.any { it.count != count || it.digest != digest }) {
             throw SnapshotStoreException("Conflicting Telegram candidate parts for revision $revision")
         }
-        val byIndex = records.associateBy { it.index }
+        val grouped = records.groupBy { it.index }
+        if (grouped.values.any { parts -> parts.map { it.payload }.distinct().size > 1 }) {
+            throw SnapshotStoreException("Conflicting duplicate Telegram candidate part for revision $revision")
+        }
+        val byIndex = grouped.mapValues { it.value.first() }
         if (byIndex.size != count || (0 until count).any { it !in byIndex }) return null
         val encoded = (0 until count).joinToString("") { byIndex.getValue(it).payload }
         val bytes = try { Base64.getDecoder().decode(encoded) }
@@ -114,7 +118,12 @@ class TdLibSnapshotStore(
     private fun await(function: TdApi.Function<*>): TdApi.Object {
         val latch = CountDownLatch(1)
         val response = AtomicReference<TdApi.Object?>()
-        client.send(function) { result -> response.set(result); latch.countDown() }
+        client.send(function, object : Client.ResultHandler {
+            override fun onResult(result: TdApi.Object) {
+                response.set(result)
+                latch.countDown()
+            }
+        })
         if (!latch.await(timeoutSeconds, TimeUnit.SECONDS)) throw SnapshotStoreException("Timed out waiting for Telegram")
         val value = response.get() ?: throw SnapshotStoreException("Telegram returned no response")
         if (value is TdApi.Error) throw SnapshotStoreException("Telegram error ${value.code}: ${value.message}")
@@ -134,7 +143,7 @@ class TdLibSnapshotStore(
         if (fields.size != 7 || fields[0] != PREFIX || fields[1] != "C") return null
         return runCatching {
             CandidatePart(fields[2].toLong(), fields[3].toInt(), fields[4].toInt(), fields[5], fields[6]).also {
-                require(it.revision > 0 && it.count > 0 && it.index in 0 until it.count)
+                require(it.revision > 0 && it.count in 1..MAX_CANDIDATE_PARTS && it.index in 0 until it.count)
                 require(it.digest.matches(Regex("[a-f0-9]{64}")))
             }
         }.getOrElse { throw SnapshotStoreException("Malformed Telegram snapshot candidate part", it) }
@@ -151,6 +160,7 @@ class TdLibSnapshotStore(
         private const val PREFIX = "BACKGRAM_SNAPSHOT_V1"
         private const val PART_SIZE = 2400
         private const val MAX_HISTORY_PAGES = 10000
+        private const val MAX_CANDIDATE_PARTS = 100000
         private val gson = Gson()
     }
 }
