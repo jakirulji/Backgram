@@ -31,7 +31,9 @@ data class TelegramAuthUiState(
 
 data class CloudGroupUiState(
     val isChecking: Boolean = false,
+    val isDiscovering: Boolean = false,
     val isCreating: Boolean = false,
+    val notFound: Boolean = false,
     val chatId: Long? = null,
     val title: String? = null,
     val error: String? = null,
@@ -46,6 +48,7 @@ class TdLibManager(context: Context) {
     val cloudGroupState: StateFlow<CloudGroupUiState> = mutableCloudGroup.asStateFlow()
     @Volatile private var client: Client? = null
     @Volatile private var started = false
+    @Volatile private var cloudDiscoveryStarted = false
 
     @Synchronized fun start() {
         if (started) return
@@ -100,6 +103,72 @@ class TdLibManager(context: Context) {
         send(TdApi.LogOut(), "Signing out…")
     }
 
+    /** Finds the existing Backgram cloud group on this Telegram account (including a fresh install). */
+    fun discoverCloudGroup() {
+        if (mutableState.value.step != TelegramAuthStep.READY) {
+            mutableCloudGroup.value = mutableCloudGroup.value.copy(error = "Connect your Telegram account first.")
+            return
+        }
+        if (mutableCloudGroup.value.chatId != null || mutableCloudGroup.value.isDiscovering || mutableCloudGroup.value.isChecking) return
+        val active = client ?: run {
+            mutableCloudGroup.value = CloudGroupUiState(error = "Telegram client is not ready. Reopen Backgram and try again.")
+            return
+        }
+        cloudDiscoveryStarted = true
+        mutableCloudGroup.value = CloudGroupUiState(isDiscovering = true)
+        try {
+            active.send(TdApi.SearchChatsOnServer("Backgram Cloud", 50), object : Client.ResultHandler {
+                override fun onResult(result: TdApi.Object) {
+                    if (result is TdApi.Error) {
+                        mutableCloudGroup.value = CloudGroupUiState(
+                            error = "Could not search Telegram chats (${result.code}): ${result.message}"
+                        )
+                        return
+                    }
+                    if (result !is TdApi.Chats) {
+                        mutableCloudGroup.value = CloudGroupUiState(error = "Unexpected response while searching for Backgram Cloud.")
+                        return
+                    }
+                    val ids = result.chatIds.distinct()
+                    if (ids.isEmpty()) {
+                        mutableCloudGroup.value = CloudGroupUiState(notFound = true)
+                        return
+                    }
+                    val remaining = java.util.concurrent.atomic.AtomicInteger(ids.size)
+                    val matches = java.util.Collections.synchronizedList(mutableListOf<TdApi.Chat>())
+                    ids.forEach { id ->
+                        active.send(TdApi.GetChat(id), object : Client.ResultHandler {
+                            override fun onResult(chatResult: TdApi.Object) {
+                                if (chatResult is TdApi.Chat && chatResult.title == "Backgram Cloud" &&
+                                    chatResult.type is TdApi.ChatTypeSupergroup &&
+                                    !(chatResult.type as TdApi.ChatTypeSupergroup).isChannel) {
+                                    matches.add(chatResult)
+                                }
+                                if (remaining.decrementAndGet() == 0) {
+                                    val found = synchronized(matches) { matches.toList() }
+                                    when (found.size) {
+                                        1 -> saveCloudGroup(found.single())
+                                        0 -> mutableCloudGroup.value = CloudGroupUiState(notFound = true)
+                                        else -> mutableCloudGroup.value = CloudGroupUiState(
+                                            error = "More than one group is named Backgram Cloud. Rename the intended private group to a unique title, then search again."
+                                        )
+                                    }
+                                }
+                            }
+                        })
+                    }
+                }
+            })
+        } catch (t: Throwable) {
+            mutableCloudGroup.value = CloudGroupUiState(error = t.message ?: "Could not search for the Backgram cloud group.")
+        }
+    }
+
+    private fun saveCloudGroup(chat: TdApi.Chat) {
+        cloudPreferences.edit().putLong("chat_id", chat.id).putString("chat_title", chat.title).apply()
+        mutableCloudGroup.value = CloudGroupUiState(chatId = chat.id, title = chat.title)
+    }
+
     /** Creates the single private supergroup used as Backgram's Telegram cloud container. */
     fun createCloudGroup() {
         if (mutableState.value.step != TelegramAuthStep.READY) {
@@ -134,14 +203,7 @@ class TdLibManager(context: Context) {
                                 )
                                 return
                             }
-                            cloudPreferences.edit()
-                                .putLong("chat_id", result.id)
-                                .putString("chat_title", result.title)
-                                .apply()
-                            mutableCloudGroup.value = CloudGroupUiState(
-                                chatId = result.id,
-                                title = result.title
-                            )
+                            saveCloudGroup(result)
                         }
                         is TdApi.Error -> mutableCloudGroup.value = CloudGroupUiState(
                             error = "Telegram error ${result.code}: ${result.message}"
@@ -219,7 +281,9 @@ class TdLibManager(context: Context) {
             is TdApi.AuthorizationStateWaitPremiumPurchase -> fatal("Telegram says a Premium purchase is required for this account.")
             is TdApi.AuthorizationStateReady -> {
                 mutableState.value = TelegramAuthUiState(TelegramAuthStep.READY, "Telegram account connected")
-                restoreSavedCloudGroup()
+                val savedCloudId = cloudPreferences.getLong("chat_id", 0L)
+                if (savedCloudId != 0L) restoreSavedCloudGroup()
+                else if (!cloudDiscoveryStarted) discoverCloudGroup()
                 client?.send(TdApi.GetMe(), object : Client.ResultHandler {
                     override fun onResult(result: TdApi.Object) {
                         if (result is TdApi.User) {
