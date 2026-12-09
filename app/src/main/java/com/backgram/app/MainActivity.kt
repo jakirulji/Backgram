@@ -156,7 +156,7 @@ private fun BackgramApp(manager: TdLibManager) {
                                         Text(cloudGroup.title ?: "Backgram Cloud", color = Color.White,
                                             fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                         Text("Group ID: ${cloudGroup.chatId}", color = Muted, fontSize = 12.sp)
-                                        Text("This device has saved the group reference. Cross-device group recovery is the next implementation step.",
+                                        Text("Group found and saved for this installation. Telegram account search is used to recover it on another installation.",
                                             color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                                     }
                                     cloudGroup.isChecking -> {
@@ -165,17 +165,31 @@ private fun BackgramApp(manager: TdLibManager) {
                                             Text("Checking saved cloud group…", Modifier.padding(start = 10.dp), color = Muted, fontSize = 13.sp)
                                         }
                                     }
+                                    cloudGroup.isDiscovering -> {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            CircularProgressIndicator(color = Mint, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            Text("Searching your Telegram account for an existing Backgram Cloud…",
+                                                Modifier.padding(start = 10.dp), color = Muted, fontSize = 13.sp)
+                                        }
+                                    }
                                     cloudGroup.isCreating -> {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             CircularProgressIndicator(color = Mint, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                             Text("Creating your private cloud group…", Modifier.padding(start = 10.dp), color = Muted, fontSize = 13.sp)
                                         }
                                     }
-                                    else -> {
-                                        Text("Create one private Telegram supergroup as your Backgram cloud container. Backgram will keep folders virtual inside this single group.",
+                                    cloudGroup.notFound -> {
+                                        Text("No existing group named Backgram Cloud was found in this Telegram account. If you created it on another device, make sure that account is the same and the group is still accessible.",
                                             color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
                                         Button(onClick = { manager.createCloudGroup() }, modifier = Modifier.fillMaxWidth()) {
                                             Text("Create private cloud group")
+                                        }
+                                    }
+                                    else -> {
+                                        Text("Backgram is checking your Telegram cloud container. Search again before creating a new group.",
+                                            color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                                        Button(onClick = { manager.discoverCloudGroup() }, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Search existing cloud group")
                                         }
                                     }
                                 }
