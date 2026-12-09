@@ -720,3 +720,16 @@ The repository now contains the first Android TDLib integration slice:
 **Not yet verified:** no Gradle build, APK build, or real-device Telegram login has been run. This integration does not yet create/find the central private group, upload/download Telegram media, or store manifest snapshots/journal in Telegram. The community AAR distribution packages TDLib's native JNI library; TDLib itself remains the official Telegram library. Before public release, review the pinned AAR's provenance, checksums, licenses, and update policy.
 
 **Next technical sequence:** (1) build and fix compilation issues when explicitly requested, (2) validate login/session restore on a real device, (3) implement private group discovery/creation and permission checks, (4) implement Telegram-backed snapshot/journal persistence, and (5) implement chunk upload/download with resumable integrity checks.
+
+
+## 21. Cloud-group discovery implementation update (2026-12-09)
+
+The Android app now attempts to recover the existing cloud container when a Telegram session becomes ready and no local group ID is stored:
+
+- Uses TDLib `SearchChatsOnServer("Backgram Cloud", 50)` to search chats known to the signed-in Telegram account.
+- Fetches each returned chat and accepts only an exact-title, non-channel supergroup.
+- Saves the discovered chat ID/title locally when exactly one match exists.
+- Refuses to choose when multiple exact matches exist and asks the user to resolve the duplicate title.
+- Shows a create option only after the search completes with no matching group; search failures offer a retry instead of silently creating a duplicate.
+
+**Not yet verified:** the user has not yet tested a fresh install on a second device. Server-side chat search is an account-scoped discovery mechanism, not a substitute for testing group membership/access after reinstall. Telegram-backed manifest and file storage are still not implemented.
