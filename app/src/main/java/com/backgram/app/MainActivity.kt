@@ -66,6 +66,7 @@ private object BackgramRuntime {
 private fun BackgramApp(manager: TdLibManager) {
     val state by manager.state.collectAsState()
     val cloudGroup by manager.cloudGroupState.collectAsState()
+    val cloudManifest by manager.manifestState.collectAsState()
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -195,6 +196,32 @@ private fun BackgramApp(manager: TdLibManager) {
                                 }
                                 cloudGroup.error?.let {
                                     Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp, lineHeight = 18.sp)
+                                }
+                                if (cloudGroup.chatId != null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("CLOUD CATALOGUE", color = Mint, fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    cloudManifest.revision?.let {
+                                        Text("Verified manifest revision: $it", color = Color.White, fontSize = 13.sp)
+                                    }
+                                    cloudManifest.message?.let {
+                                        Text(it, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                                    }
+                                    cloudManifest.error?.let {
+                                        Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp, lineHeight = 18.sp)
+                                    }
+                                    Button(
+                                        onClick = { manager.restoreOrInitializeCloudManifest() },
+                                        enabled = !cloudManifest.isWorking,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (cloudManifest.isWorking) {
+                                            CircularProgressIndicator(color = Ink, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Text("  ${cloudManifest.message ?: "Working…"}")
+                                        } else {
+                                            Text(if (cloudManifest.revision == null) "Initialize / Restore Cloud Catalogue" else "Refresh Cloud Catalogue")
+                                        }
+                                    }
                                 }
                                 TextButton(onClick = { manager.logOut() }) { Text("Log out") }
                             }
