@@ -2,7 +2,7 @@
 
 > **Product:** Backgram  
 > **Tagline (working):** Your files. One Telegram-backed space.  
-> **Status:** Architecture defined; first TDLib authorization integration committed (runtime validation pending)  
+> **Status:** TDLib login verified by the user; initial private cloud-group setup implemented (device validation pending)  
 > **Repository:** https://github.com/jakirulji/Backgram  
 > **Initial target:** Android, Telegram Free accounts  
 > **Document purpose:** Single source of truth for product scope, architecture, engineering decisions, risks, and delivery milestones.
