@@ -32,7 +32,15 @@ data class TelegramAuthUiState(
     val displayName: String? = null,
 )
 
-data class CloudManifestUiState(\n    val isWorking: Boolean = false,\n    val revision: Long? = null,\n    val message: String? = null,\n    val error: String? = null,\n)\n\ndata class CloudGroupUiState(\n    val isChecking: Boolean = false,
+data class CloudManifestUiState(
+    val isWorking: Boolean = false,
+    val revision: Long? = null,
+    val message: String? = null,
+    val error: String? = null,
+)
+
+data class CloudGroupUiState(
+    val isChecking: Boolean = false,
     val isDiscovering: Boolean = false,
     val isCreating: Boolean = false,
     val notFound: Boolean = false,
@@ -47,7 +55,11 @@ class TdLibManager(context: Context) {
     val state: StateFlow<TelegramAuthUiState> = mutableState.asStateFlow()
     private val cloudPreferences = app.getSharedPreferences("backgram_cloud", Context.MODE_PRIVATE)
     private val mutableCloudGroup = MutableStateFlow(CloudGroupUiState())
-    val cloudGroupState: StateFlow<CloudGroupUiState> = mutableCloudGroup.asStateFlow()\n    private val mutableManifestState = MutableStateFlow(CloudManifestUiState())\n    val manifestState: StateFlow<CloudManifestUiState> = mutableManifestState.asStateFlow()\n    @Volatile private var manifestOperationRunning = false\n    @Volatile private var client: Client? = null
+    val cloudGroupState: StateFlow<CloudGroupUiState> = mutableCloudGroup.asStateFlow()
+    private val mutableManifestState = MutableStateFlow(CloudManifestUiState())
+    val manifestState: StateFlow<CloudManifestUiState> = mutableManifestState.asStateFlow()
+    @Volatile private var manifestOperationRunning = false
+    @Volatile private var client: Client? = null
     @Volatile private var started = false
     @Volatile private var cloudDiscoveryStarted = false
 
