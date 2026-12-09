@@ -176,6 +176,7 @@ class TdLibManager(context: Context) {
                     is TdApi.Error -> mutableCloudGroup.value = CloudGroupUiState(
                         error = "Saved cloud group is unavailable (${result.code}): ${result.message}"
                     )
+                    else -> mutableCloudGroup.value = CloudGroupUiState(error = "Unexpected response while checking the saved cloud group.")
                 }
             }
         })
