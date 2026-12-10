@@ -399,34 +399,86 @@ class TdLibManager(context: Context) {
         return confirmed.id to remoteId
     }
 
-    /** Downloads a catalogue file by fetching its original Telegram message and verifies SHA-256 before writing. */
+    /** Downloads every Telegram chunk, verifies each part and the whole file, then writes the destination. */
     fun downloadCloudFile(cloudFile: CloudFile, destination: Uri) {
         runManifestOperation("Downloading " + cloudFile.name + "…") { active, chatId ->
-            val chunk = cloudFile.chunks.singleOrNull()
-                ?: throw IllegalStateException("This file uses a multi-part layout that this transfer version cannot reassemble yet.")
-            val message = awaitTd(active, TdApi.GetMessage(chatId, chunk.telegramMessageId), 30_000L) as? TdApi.Message
-                ?: throw IllegalStateException("The Telegram cloud message could not be found.")
-            val document = (message.content as? TdApi.MessageDocument)?.document
-                ?: throw IllegalStateException("The Telegram message no longer contains a document.")
-            val downloaded = awaitTd(active, TdApi.DownloadFile(document.document.id, 32, 0L, 0L, true), 10 * 60_000L) as? TdApi.File
-                ?: throw IllegalStateException("Telegram did not return the downloaded file.")
-            require(downloaded.local.isDownloadingCompleted && downloaded.local.path.isNotBlank()) {
-                "Telegram download did not complete."
+            require(cloudFile.chunks.isNotEmpty() || cloudFile.sizeBytes == 0L) {
+                "Cloud file has no downloadable chunks."
             }
-            val temp = File(downloaded.local.path)
-            val digest = MessageDigest.getInstance("SHA-256")
-            val output = app.contentResolver.openOutputStream(destination, "wt")
-                ?: throw IllegalStateException("Android could not open the selected destination.")
-            temp.inputStream().buffered(64 * 1024).use { input ->
-                output.buffered(64 * 1024).use { out ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) { val n = input.read(buffer); if (n < 0) break; out.write(buffer, 0, n); digest.update(buffer, 0, n) }
-                    out.flush()
+            val ordered = cloudFile.chunks.sortedBy { it.index }
+            var expectedOffset = 0L
+            ordered.forEachIndexed { index, chunk ->
+                require(chunk.index == index) { "Cloud chunk sequence is incomplete or duplicated." }
+                require(chunk.offsetBytes == expectedOffset) { "Cloud chunk offsets are not contiguous." }
+                require(chunk.sizeBytes >= 0L) { "Cloud chunk has an invalid size." }
+                expectedOffset = Math.addExact(expectedOffset, chunk.sizeBytes)
+            }
+            require(expectedOffset == cloudFile.sizeBytes) { "Cloud chunks do not cover the complete logical file." }
+
+            val assembled = File.createTempFile("backgram-download-", ".verified", app.cacheDir)
+            try {
+                java.io.RandomAccessFile(assembled, "rw").use { output ->
+                    ordered.forEach { chunk ->
+                        val message = awaitTd(active, TdApi.GetMessage(chatId, chunk.telegramMessageId), 30_000L) as? TdApi.Message
+                            ?: throw IllegalStateException("Telegram cloud message for chunk ${chunk.index} could not be found.")
+                        val document = (message.content as? TdApi.MessageDocument)?.document
+                            ?: throw IllegalStateException("Telegram message for chunk ${chunk.index} is not a document.")
+                        val downloaded = awaitTd(
+                            active, TdApi.DownloadFile(document.document.id, 32, 0L, 0L, true), 10 * 60_000L
+                        ) as? TdApi.File ?: throw IllegalStateException("Telegram did not return downloaded chunk ${chunk.index}.")
+                        require(downloaded.local.isDownloadingCompleted && downloaded.local.path.isNotBlank()) {
+                            "Telegram download of chunk ${chunk.index} did not complete."
+                        }
+                        val part = File(downloaded.local.path)
+                        require(part.isFile && part.length() == chunk.sizeBytes) {
+                            "Downloaded chunk ${chunk.index} has an unexpected size."
+                        }
+                        val chunkDigest = MessageDigest.getInstance("SHA-256")
+                        part.inputStream().buffered(64 * 1024).use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            output.seek(chunk.offsetBytes)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                chunkDigest.update(buffer, 0, count)
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                        val actualChunkHash = chunkDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        require(actualChunkHash.equals(chunk.sha256, true)) {
+                            "SHA-256 mismatch in downloaded chunk ${chunk.index}; destination was not changed."
+                        }
+                    }
+                    output.setLength(cloudFile.sizeBytes)
+                    output.fd.sync()
                 }
+
+                val wholeDigest = MessageDigest.getInstance("SHA-256")
+                assembled.inputStream().buffered(64 * 1024).use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) { val count = input.read(buffer); if (count < 0) break; wholeDigest.update(buffer, 0, count) }
+                }
+                val actualWholeHash = wholeDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                require(actualWholeHash.equals(cloudFile.sha256, true)) {
+                    "Whole-file SHA-256 mismatch; destination was not changed."
+                }
+
+                val output = app.contentResolver.openOutputStream(destination, "wt")
+                    ?: throw IllegalStateException("Android could not open the selected destination.")
+                assembled.inputStream().buffered(64 * 1024).use { input ->
+                    output.buffered(64 * 1024).use { out ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) { val count = input.read(buffer); if (count < 0) break; out.write(buffer, 0, count) }
+                        out.flush()
+                    }
+                }
+                mutableManifestState.value.copy(
+                    isWorking = false,
+                    message = "Downloaded and SHA-256 verified: " + cloudFile.name
+                )
+            } finally {
+                assembled.delete()
             }
-            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            require(actual.equals(cloudFile.sha256, true)) { "Downloaded file checksum mismatch. Do not use the downloaded copy." }
-            mutableManifestState.value.copy(isWorking = false, message = "Downloaded and SHA-256 verified: " + cloudFile.name)
         }
     }
 
