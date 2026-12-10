@@ -62,7 +62,7 @@ class TransferSessionStoreTest {
     @Test fun listsSessionsNewestFirstAndDeletesById() {
         val store = TransferSessionStore(temporaryFolder.newFolder())
         store.save(session())
-        store.save(session().copy(id = "download-2", createdAtEpochMs = 2L))
+        store.save(session().copy(id = "download-2", createdAtEpochMs = 2L, updatedAtEpochMs = 2L))
         assertEquals(setOf("download-2", "upload-1"), store.all().map { it.id }.toSet())
         assertTrue(store.delete("upload-1"))
         assertNull(store.get("upload-1"))
