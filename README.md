@@ -55,3 +55,6 @@ The native TDLib package is a community-maintained Android binary distribution o
 ### Local file intake status
 
 Backgram now includes an Android SAF document picker and bounded-memory local staging with SHA-256 calculation. This prepares a selected document without modifying the original. Telegram media upload/download and cloud file catalogue publication are still in development; selecting a file does not yet upload it.
+
+
+Backgram declares Android All files access for its intended full file-manager workflow and includes a user-triggered Settings flow. Actual directory browsing and file-management operations are still under development; Android protected app-data areas remain restricted.
