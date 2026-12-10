@@ -63,6 +63,41 @@ internal class DurableTrashStore(context: Context) {
         return valid
     }
 
+    /** 0 means keep items until the user empties Trash manually. */
+    fun retentionDays(): Int = preferences.getInt(KEY_RETENTION_DAYS, 0).coerceIn(0, 3650)
+
+    @Synchronized
+    fun setRetentionDays(days: Int) {
+        require(days == 0 || days in 1..3650) { "Invalid Trash retention period." }
+        check(preferences.edit().putInt(KEY_RETENTION_DAYS, days).commit()) {
+            "Could not save Trash retention settings."
+        }
+    }
+
+    /** Permanently removes only expired entries already indexed in Backgram Trash. */
+    @Synchronized
+    fun purgeExpired(root: File, nowEpochMs: Long = System.currentTimeMillis()): Int {
+        val days = retentionDays()
+        if (days == 0) return 0
+        val cutoff = nowEpochMs - days.toLong() * 24L * 60L * 60L * 1000L
+        val rootPath = root.canonicalPath
+        var removed = 0
+        entries().filter { it.deletedAtEpochMs <= cutoff }.forEach { entry ->
+            runCatching {
+                val trashed = File(entry.trashPath).absoluteFile
+                val parent = trashed.parentFile?.canonicalFile
+                require(trashed.name.startsWith(".backgram-trash-")) { "Invalid Trash path." }
+                require(parent != null && (parent.path == rootPath || parent.path.startsWith(rootPath + File.separator))) {
+                    "Trash path is outside shared storage."
+                }
+                if (trashed.exists()) require(trashed.deleteRecursively()) { "Could not purge expired Trash item." }
+                remove(entry.id)
+                removed++
+            }
+        }
+        return removed
+    }
+
     @Synchronized
     fun clear() {
         check(write(emptyList())) { "Could not clear the trash index." }
@@ -73,5 +108,6 @@ internal class DurableTrashStore(context: Context) {
 
     private companion object {
         const val KEY_ENTRIES = "entries"
+        const val KEY_RETENTION_DAYS = "retention_days"
     }
 }
