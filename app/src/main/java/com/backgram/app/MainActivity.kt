@@ -1,6 +1,8 @@
 package com.backgram.app
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -77,13 +81,22 @@ private fun BackgramApp(manager: TdLibManager) {
     val cloudManifest by manager.manifestState.collectAsState()
     val localFile by manager.localFileState.collectAsState()
     val context = LocalContext.current
-    var hasAllFilesAccess by remember {
-        mutableStateOf(Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager())
+    val legacyStoragePermissions = remember {
+        if (Build.VERSION.SDK_INT <= 28) arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
+    var hasAllFilesAccess by remember {
+        mutableStateOf(if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+            else legacyStoragePermissions.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
+    }
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants -> hasAllFilesAccess = legacyStoragePermissions.all { grants[it] == true } }
     val allFilesAccessSettings = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        hasAllFilesAccess = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+        hasAllFilesAccess = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+            else legacyStoragePermissions.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     }
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(manager::stageLocalFile)
@@ -98,7 +111,7 @@ private fun BackgramApp(manager: TdLibManager) {
 
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
@@ -121,7 +134,8 @@ private fun BackgramApp(manager: TdLibManager) {
                         Text("DEVICE STORAGE ACCESS", color = Mint, fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                         Text(
-                            if (hasAllFilesAccess) "All files access is enabled."
+                            if (hasAllFilesAccess && Build.VERSION.SDK_INT >= 30) "All files access is enabled."
+                            else if (hasAllFilesAccess) "Legacy storage permission is enabled; Android scoped-storage restrictions still apply."
                             else "Allow Backgram to browse and manage files across shared device storage.",
                             color = Color.White, fontSize = 13.sp, lineHeight = 19.sp
                         )
@@ -134,12 +148,12 @@ private fun BackgramApp(manager: TdLibManager) {
                                     )
                                     allFilesAccessSettings.launch(intent)
                                 } else {
-                                    hasAllFilesAccess = true
+                                    legacyStoragePermissionLauncher.launch(legacyStoragePermissions)
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (hasAllFilesAccess) "Storage access enabled" else "Grant full storage access")
+                            Text(if (hasAllFilesAccess) "Storage access enabled" else "Grant storage access")
                         }
                         Text(
                             "Android restricts protected app-data folders. Access to shared storage depends on this system permission.",
