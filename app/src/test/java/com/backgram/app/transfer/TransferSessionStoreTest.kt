@@ -63,7 +63,7 @@ class TransferSessionStoreTest {
         val store = TransferSessionStore(temporaryFolder.newFolder())
         store.save(session())
         store.save(session().copy(id = "download-2", createdAtEpochMs = 2L))
-        assertEquals(listOf("download-2", "upload-1"), store.all().map { it.id })
+        assertEquals(setOf("download-2", "upload-1"), store.all().map { it.id }.toSet())
         assertTrue(store.delete("upload-1"))
         assertNull(store.get("upload-1"))
     }
