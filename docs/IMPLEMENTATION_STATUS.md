@@ -147,3 +147,13 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - [x] Expose staged-file details and clear-staged-copy action in the cloud catalogue UI.
 
 **Current boundary:** this is local preparation only. The staged file has not been sent to Telegram, no CloudFile journal event is written, and no cloud download/reconstruction exists yet. Staged copies are temporary cache data and can be removed by Android under storage pressure. Next: TDLib document upload, persist Telegram message/file references only after upload confirmation, then download and verify. Chunked transfer must use a verified Telegram Free limit rather than a guessed constant.
+
+
+## Android shared-storage permission groundwork (2026-12-11)
+
+- [x] Declared `MANAGE_EXTERNAL_STORAGE` for the full file-manager workflow on Android 11+.
+- [x] Added a user-initiated system Settings flow to grant/review Backgram's All files access.
+- [x] Added legacy READ/WRITE external-storage declarations for older Android releases.
+- [x] UI reflects the Android 11+ special access state after returning from Settings.
+
+**Important:** declaring/requesting this permission does not itself implement a filesystem browser. Directory listing and file operations are the next file-manager layer. Android protected app-data areas remain restricted. Google Play distribution also has strict eligibility rules for All files access; sideload distribution is not subject to Play review but still follows Android platform restrictions.
