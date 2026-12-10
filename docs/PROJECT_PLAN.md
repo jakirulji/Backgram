@@ -788,3 +788,10 @@ The first actual local browser is now integrated into the app:
 - Uses All files access on Android 11+ and requests legacy external-storage permissions on older supported Android releases; API 29 scoped-storage restrictions still apply.
 
 This is deliberately read-only. Next file-manager layers are safe file opening, multi-select, create folder, rename, copy/move, delete with confirmations/undo, sort options, media/category views, and external storage/SAF handling. Protected Android app-data folders are not accessible through this permission. The browser has not yet been device-tested.
+
+
+## 27. Local multi-selection and folder creation (2026-12-11)
+
+The device browser now supports long-press selection, tap-to-toggle additional items, Select all for the currently filtered list, and Clear selection. Users can create a folder in the current directory. Folder names are validated against path traversal and invalid separators/control characters; creation is restricted to a direct child of the current directory and does not overwrite existing entries.
+
+Next: implement safe file opening and item details, then rename, copy/move, and delete with confirmation/undo. Multi-selection currently does not execute bulk operations.
