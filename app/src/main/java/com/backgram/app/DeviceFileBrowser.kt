@@ -383,6 +383,7 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     try {
                         copyTotalBytes = withContext(Dispatchers.IO) { targets.sumOf { measureCopyBytes(it, root) } }
                         withContext(Dispatchers.IO) {
+                            cleanupOrphanCopyStaging(destination)
                             val safeDestination = destination.canonicalFile
                             require(safeDestination.isDirectory) { "Destination folder does not exist." }
                             val rootPath = root.canonicalPath
@@ -614,6 +615,16 @@ private fun formatBytes(bytes: Long): String {
  * A hidden sibling is used as a staging target and is renamed into place only
  * after the complete copy succeeds. Symbolic-link/path escapes are rejected.
  */
+private fun cleanupOrphanCopyStaging(destination: File) {
+    val safeDestination = destination.canonicalFile
+    require(safeDestination.isDirectory) { "Destination folder does not exist." }
+    safeDestination.listFiles()?.filter { child ->
+        child.name.startsWith(".backgram-copy-") &&
+            runCatching { child.canonicalFile.parentFile == safeDestination }.getOrDefault(false)
+    }?.forEach { orphan ->
+        require(orphan.deleteRecursively()) { "Could not clean incomplete copy: " + orphan.name }
+    }
+}
 private fun measureCopyBytes(source: File, sharedRoot: File): Long {
     val rootPath = sharedRoot.canonicalPath
     val pending = ArrayDeque<File>()
