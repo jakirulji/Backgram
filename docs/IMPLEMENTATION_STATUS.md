@@ -183,3 +183,15 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - [x] Refreshes the visible listing after successful creation.
 
 **Current boundary:** selection is groundwork only; bulk copy/move/delete and per-item actions are not implemented. The file browser remains read-only apart from creating directories. This change is awaiting CI and has not been device-tested.
+
+
+## Local file operations milestone (2026-12-11)
+
+- [x] Added file opening through Android ACTION_VIEW using a non-exported AndroidX FileProvider and temporary read-URI grants.
+- [x] Added same-folder file rename with filename validation, canonical-parent checks, and no-overwrite behavior.
+- [x] Added same-folder file copy with no-overwrite naming and background IO.
+- [x] Added multi-selection Move to an existing destination folder inside primary shared storage. It rejects path escapes, moving a folder into itself/descendants, and destination collisions; a failed batch attempts rollback.
+- [x] Added confirmation-based reversible delete: selected items are renamed to hidden Backgram trash entries in their original folders; the browser hides those entries and exposes Undo. This is not permanent deletion.
+- [x] File operations avoid deleting the original during ordinary copy and do not overwrite existing destinations.
+
+**Limitations and validation:** rename currently applies to files only. Move uses same-filesystem rename semantics and may fail safely on unsupported filesystem boundaries; batch rollback is best-effort. Undo is in-memory for the current screen session, not a durable trash/recovery system; permanently emptying trash and expiry policy are not implemented. Directory copy, external SD-card roots, Android protected app-data folders, SAF fallback for restricted locations, and device-level validation remain outstanding. No APK was generated.
