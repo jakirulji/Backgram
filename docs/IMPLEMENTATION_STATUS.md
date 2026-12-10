@@ -157,3 +157,16 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - [x] UI reflects the Android 11+ special access state after returning from Settings.
 
 **Important:** declaring/requesting this permission does not itself implement a filesystem browser. Directory listing and file operations are the next file-manager layer. Android protected app-data areas remain restricted. Google Play distribution also has strict eligibility rules for All files access; sideload distribution is not subject to Play review but still follows Android platform restrictions.
+
+
+## Read-only device file browser milestone (2026-12-11)
+
+- [x] Added a shared-storage browser rooted at the device's primary shared-storage directory.
+- [x] Added folder navigation, back-to-parent navigation, root shortcut, refresh, and current-folder name filtering.
+- [x] Lists directories before files and shows basic file type/size metadata.
+- [x] Directory listing runs on an IO dispatcher; the browser does not recursively scan the device.
+- [x] Rejects child entries whose canonical parent is not the current directory to avoid following symlink escapes.
+- [x] Added explicit legacy runtime permission requests for Android 8–10; Android 11+ continues to use the All files access Settings flow.
+- [x] Added a scrollable main screen so the browser remains reachable alongside Telegram setup.
+
+**Current boundary:** this is a read-only first browser slice. File opening, multi-select, copy/move, rename, delete, create-folder, sorting controls, media categories, SAF fallback refinements, and external SD-card roots are not implemented. Android protected app-data folders remain restricted. API 29 scoped-storage behavior is intentionally not described as unrestricted access. CI is running for this change; no APK has been generated and no physical-device browser test has been performed.
