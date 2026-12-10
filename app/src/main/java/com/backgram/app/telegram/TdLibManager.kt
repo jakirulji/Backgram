@@ -6,6 +6,8 @@ import android.os.Build
 import com.backgram.app.BuildConfig
 import com.backgram.app.manifest.CloudManifest
 import com.backgram.app.manifest.CloudFolder
+import com.backgram.app.manifest.CloudFile
+import com.backgram.app.manifest.CloudChunk
 import com.backgram.app.manifest.JournalOperationType
 import com.backgram.app.manifest.ManifestJournalEntry
 import com.backgram.app.manifest.ManifestJournalCompactor
@@ -31,6 +33,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 enum class TelegramAuthStep { INITIALIZING, PHONE, CODE, PASSWORD, EMAIL, EMAIL_CODE, REGISTRATION, OTHER_DEVICE, READY, ERROR, CLOSED }
 
@@ -48,6 +53,7 @@ data class CloudManifestUiState(
     val message: String? = null,
     val error: String? = null,
     val folders: List<CloudFolder> = emptyList(),
+    val files: List<CloudFile> = emptyList(),
     val journalEntries: Int = 0,
 )
 
@@ -222,6 +228,7 @@ class TdLibManager(context: Context) {
             CloudManifestUiState(
                 revision = replay.manifest.revision,
                 folders = replay.manifest.folders.sortedBy { it.name.lowercase() },
+                files = replay.manifest.files.sortedBy { it.name.lowercase() },
                 journalEntries = events.size,
                 message = if (restored == null) "Cloud catalogue initialized." else
                     "Cloud catalogue restored; ${replay.appliedEntryIds.size} journal change(s) replayed."
@@ -257,6 +264,147 @@ class TdLibManager(context: Context) {
     fun clearStagedFile() {
         mutableLocalFileState.value.stagedFile?.let { File(it.localPath).delete() }
         mutableLocalFileState.value = LocalFileUiState()
+    }
+
+
+    /** Uploads the staged file as a Telegram document, waits for server confirmation, then commits its catalogue entry. */
+    fun uploadStagedFile() {
+        val staged = mutableLocalFileState.value.stagedFile
+        if (staged == null) {
+            mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "Choose and stage a file first.")
+            return
+        }
+        runManifestOperation("Uploading " + staged.displayName + " to Telegram…") { active, chatId ->
+            val source = File(staged.localPath)
+            require(source.isFile && source.length() == staged.sizeBytes) { "The staged file is missing or has changed." }
+            val digest = MessageDigest.getInstance("SHA-256")
+            source.inputStream().buffered(64 * 1024).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+            }
+            val actualHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            require(actualHash.equals(staged.sha256, true)) { "Staged file integrity check failed; upload cancelled." }
+            val marker = "backgram:v1:" + staged.id + ":" + staged.sha256
+            val content = TdApi.InputMessageDocument(
+                TdApi.InputFileLocal(source.absolutePath), null, false,
+                TdApi.FormattedText(marker, emptyArray())
+            )
+            val sent = awaitTd(active, TdApi.SendMessage(chatId, 0L, null, null, null, content), 60_000L) as? TdApi.Message
+                ?: throw IllegalStateException("Telegram did not return the uploaded message.")
+            var confirmed = sent
+            val deadline = System.currentTimeMillis() + 5 * 60_000L
+            while (System.currentTimeMillis() < deadline) {
+                val current = awaitTd(active, TdApi.GetMessage(chatId, sent.id), 30_000L) as? TdApi.Message
+                    ?: throw IllegalStateException("Could not verify the Telegram upload.")
+                val sending = current.sendingState
+                if (sending is TdApi.MessageSendingStateFailed) {
+                    throw IllegalStateException("Telegram upload failed: " + sending.error.message)
+                }
+                if (sending == null) { confirmed = current; break }
+                Thread.sleep(1000L)
+            }
+            require(confirmed.sendingState == null) { "Telegram upload is still pending. Keep Backgram open and retry after the connection stabilizes." }
+            val document = (confirmed.content as? TdApi.MessageDocument)?.document
+                ?: throw IllegalStateException("Telegram confirmed the message, but it is not a document.")
+            val remoteId = document.document.remote.id
+            require(remoteId.isNotBlank()) { "Telegram did not provide a reusable remote file identifier." }
+            val now = System.currentTimeMillis()
+            val cloudFile = CloudFile(
+                id = staged.id, parentFolderId = null, name = staged.displayName,
+                mimeType = staged.mimeType, sizeBytes = staged.sizeBytes, sha256 = staged.sha256,
+                modifiedAtEpochMillis = now,
+                chunks = listOf(CloudChunk(0, 0L, staged.sizeBytes, staged.sha256, confirmed.id, remoteId))
+            )
+            val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
+            val base = snapshots.recover().snapshot?.manifest
+                ?: throw IllegalStateException("Initialize or restore the cloud catalogue first.")
+            val journal = TdLibManifestJournalStore(active, chatId)
+            val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+            require(current.files.none { it.id == cloudFile.id }) { "This file is already registered in the cloud catalogue." }
+            val entry = ManifestJournalEntry(
+                entryId = UUID.randomUUID().toString(), baseRevision = current.revision,
+                revision = current.revision + 1L, createdAtEpochMillis = now,
+                operation = JournalOperationType.UPSERT_FILE, targetId = cloudFile.id, file = cloudFile
+            )
+            journal.append(entry)
+            val events = journal.readAll()
+            val updated = ManifestJournalReplayer.replay(base, events).manifest
+            CloudManifestUiState(
+                revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
+                files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
+                message = "Uploaded and verified “" + staged.displayName + "” in Telegram Cloud."
+            )
+        }
+    }
+
+    /** Downloads a catalogue file by fetching its original Telegram message and verifies SHA-256 before writing. */
+    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri) {
+        runManifestOperation("Downloading " + cloudFile.name + "…") { active, chatId ->
+            val chunk = cloudFile.chunks.singleOrNull()
+                ?: throw IllegalStateException("This file uses a multi-part layout that this transfer version cannot reassemble yet.")
+            val message = awaitTd(active, TdApi.GetMessage(chatId, chunk.telegramMessageId), 30_000L) as? TdApi.Message
+                ?: throw IllegalStateException("The Telegram cloud message could not be found.")
+            val document = (message.content as? TdApi.MessageDocument)?.document
+                ?: throw IllegalStateException("The Telegram message no longer contains a document.")
+            val downloaded = awaitTd(active, TdApi.DownloadFile(document.document.id, 32, 0L, 0L, true), 10 * 60_000L) as? TdApi.File
+                ?: throw IllegalStateException("Telegram did not return the downloaded file.")
+            require(downloaded.local.isDownloadingCompleted && downloaded.local.path.isNotBlank()) {
+                "Telegram download did not complete."
+            }
+            val temp = File(downloaded.local.path)
+            val digest = MessageDigest.getInstance("SHA-256")
+            val output = app.contentResolver.openOutputStream(destination, "wt")
+                ?: throw IllegalStateException("Android could not open the selected destination.")
+            temp.inputStream().buffered(64 * 1024).use { input ->
+                output.buffered(64 * 1024).use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) { val n = input.read(buffer); if (n < 0) break; out.write(buffer, 0, n); digest.update(buffer, 0, n) }
+                    out.flush()
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            require(actual.equals(cloudFile.sha256, true)) { "Downloaded file checksum mismatch. Do not use the downloaded copy." }
+            mutableManifestState.value.copy(isWorking = false, message = "Downloaded and SHA-256 verified: " + cloudFile.name)
+        }
+    }
+
+    /** Deletes the Telegram message first, then writes the durable manifest tombstone. */
+    fun deleteCloudFile(cloudFile: CloudFile) {
+        runManifestOperation("Deleting " + cloudFile.name + " from Telegram Cloud…") { active, chatId ->
+            val ids = cloudFile.chunks.map { it.telegramMessageId }.distinct().toLongArray()
+            require(ids.isNotEmpty()) { "Cloud file has no Telegram message references." }
+            val deleted = awaitTd(active, TdApi.DeleteMessages(chatId, ids, true), 60_000L)
+            require(deleted is TdApi.Ok) { "Telegram did not confirm cloud deletion." }
+            val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
+            val base = snapshots.recover().snapshot?.manifest
+                ?: throw IllegalStateException("Cloud catalogue snapshot is unavailable.")
+            val journal = TdLibManifestJournalStore(active, chatId)
+            val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+            require(current.files.any { it.id == cloudFile.id }) { "File is no longer present in the cloud catalogue." }
+            val now = System.currentTimeMillis()
+            journal.append(ManifestJournalEntry(
+                entryId = UUID.randomUUID().toString(), baseRevision = current.revision,
+                revision = current.revision + 1L, createdAtEpochMillis = now,
+                operation = JournalOperationType.DELETE_FILE, targetId = cloudFile.id
+            ))
+            val events = journal.readAll()
+            val updated = ManifestJournalReplayer.replay(base, events).manifest
+            CloudManifestUiState(
+                revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
+                files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
+                message = "Deleted “" + cloudFile.name + "” from Telegram Cloud."
+            )
+        }
+    }
+
+    private fun awaitTd(active: Client, function: TdApi.Function<*>, timeoutMs: Long): TdApi.Object {
+        val latch = CountDownLatch(1)
+        var result: TdApi.Object? = null
+        active.send(function) { value -> result = value; latch.countDown() }
+        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) throw IllegalStateException("Telegram request timed out.")
+        val value = result ?: throw IllegalStateException("Telegram returned no response.")
+        if (value is TdApi.Error) throw IllegalStateException("Telegram error " + value.code + ": " + value.message)
+        return value
     }
 
     /** Creates a top-level virtual folder using an immutable Telegram journal event. */
@@ -298,6 +446,7 @@ class TdLibManager(context: Context) {
             CloudManifestUiState(
                 revision = updated.revision,
                 folders = updated.folders.sortedBy { it.name.lowercase() },
+                files = updated.files.sortedBy { it.name.lowercase() },
                 journalEntries = events.size,
                 message = status
             )
