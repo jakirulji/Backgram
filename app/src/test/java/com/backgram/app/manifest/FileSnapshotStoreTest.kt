@@ -7,9 +7,12 @@ import org.junit.Test
 class FileSnapshotStoreTest {
     private val emptySha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     private fun manifest(revision: Long, parent: Long?) = CloudManifest(
-        revision, parent, revision * 100L,
-        listOf(CloudFolder("root-" + revision, null, "Root", 1L, 2L)),
-        listOf(CloudFile("empty-" + revision, "root-" + revision, "empty.txt", "text/plain", 0L, emptySha, 3L, emptyList()))
+        schemaVersion = CloudManifest.CURRENT_SCHEMA_VERSION,
+        revision = revision,
+        parentRevision = parent,
+        createdAtEpochMillis = revision * 100L,
+        folders = listOf(CloudFolder("root-" + revision, null, "Root", 1L, 2L)),
+        files = listOf(CloudFile("empty-" + revision, "root-" + revision, "empty.txt", "text/plain", 0L, emptySha, 3L, emptyList()))
     )
     private fun hash(value: String) = java.security.MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
