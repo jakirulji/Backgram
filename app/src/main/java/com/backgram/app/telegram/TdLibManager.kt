@@ -139,7 +139,7 @@ class TdLibManager(context: Context) {
         cloudDiscoveryStarted = true
         mutableCloudGroup.value = CloudGroupUiState(isDiscovering = true)
         try {
-            active.send(TdApi.SearchChatsOnServer("Backgram Cloud", 50), object : Client.ResultHandler {
+            active.send(TdApi.SearchChatsOnServer("Backgram Cloud", null, 50), object : Client.ResultHandler {
                 override fun onResult(result: TdApi.Object) {
                     if (result is TdApi.Error) {
                         mutableCloudGroup.value = CloudGroupUiState(
@@ -205,7 +205,7 @@ class TdLibManager(context: Context) {
                 ))
             }
             val journal = TdLibManifestJournalStore(active, chatId)
-            val base = snapshots.recover().snapshot?.manifest ?: error("No committed cloud snapshot could be recovered")
+            val base = snapshots.recover().snapshot?.manifest ?: throw IllegalStateException("No committed cloud snapshot could be recovered")
             val events = journal.readAll()
             val replay = ManifestJournalReplayer.replay(base, events)
             CloudManifestUiState(
@@ -227,11 +227,11 @@ class TdLibManager(context: Context) {
         }
         runManifestOperation("Creating cloud folder…") { active, chatId ->
             val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
-            val base = snapshots.recover().snapshot?.manifest ?: error("Initialize or restore the cloud catalogue first")
+            val base = snapshots.recover().snapshot?.manifest ?: throw IllegalStateException("Initialize or restore the cloud catalogue first")
             val journal = TdLibManifestJournalStore(active, chatId)
             val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
             if (current.folders.any { it.parentFolderId == null && it.name.equals(name, ignoreCase = true) }) {
-                error("A top-level folder with this name already exists")
+                throw IllegalStateException("A top-level folder with this name already exists")
             }
             val now = System.currentTimeMillis()
             val folder = CloudFolder(UUID.randomUUID().toString(), null, name, now, now)
@@ -250,7 +250,7 @@ class TdLibManager(context: Context) {
             if (events.size >= 100) {
                 ManifestJournalCompactor(journal, snapshots).compact(base)
                 updated = snapshots.recover().snapshot?.manifest
-                    ?: error("Compacted cloud snapshot could not be recovered")
+                    ?: throw IllegalStateException("Compacted cloud snapshot could not be recovered")
                 events = journal.readAll()
                 status += " Snapshot checkpoint created automatically."
             }
