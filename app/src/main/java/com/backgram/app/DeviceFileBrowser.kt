@@ -1,0 +1,173 @@
+package com.backgram.app
+
+import android.os.Environment
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+private val BrowserPanel = Color(0xFF1A2521)
+private val BrowserMint = Color(0xFF8CE0B5)
+private val BrowserMuted = Color(0xFFA6B5AE)
+
+@Composable
+internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> Unit) {
+    var currentDirectory by remember { mutableStateOf(Environment.getExternalStorageDirectory()) }
+    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    var refreshToken by remember { mutableStateOf(0) }
+
+    LaunchedEffect(currentDirectory, hasAllFilesAccess, refreshToken) {
+        if (!hasAllFilesAccess) {
+            entries = emptyList()
+            error = null
+        } else {
+            loading = true
+            error = null
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    require(currentDirectory.exists() && currentDirectory.isDirectory) {
+                        "This folder is no longer available."
+                    }
+                    val canonicalParent = currentDirectory.canonicalFile
+                    val children = currentDirectory.listFiles()
+                        ?: throw SecurityException("Android could not read this folder.")
+                    children.filter { child ->
+                        runCatching { child.canonicalFile.parentFile == canonicalParent }.getOrDefault(false)
+                    }.sortedWith(
+                        compareBy<File> { !it.isDirectory }
+                            .thenBy { it.name.lowercase(Locale.ROOT) }
+                    )
+                }
+            }
+            result.onSuccess { entries = it }
+                .onFailure { error = it.message ?: "Unable to read this folder." }
+            loading = false
+        }
+    }
+
+    val root = remember { Environment.getExternalStorageDirectory().canonicalFile }
+    val visibleEntries = entries.filter { it.name.contains(search.trim(), ignoreCase = true) }
+
+    Surface(color = BrowserPanel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("DEVICE FILES", color = BrowserMint, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text("Browse shared storage", color = Color.White, fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold)
+            if (!hasAllFilesAccess) {
+                Text("Grant Android's All files access permission to browse shared storage.",
+                    color = BrowserMuted, fontSize = 12.sp, lineHeight = 18.sp)
+                Button(onClick = onGrantAccess, modifier = Modifier.fillMaxWidth()) {
+                    Text("Grant storage access")
+                }
+            } else {
+                Text(
+                    currentDirectory.absolutePath.removePrefix(root.absolutePath).ifBlank { "Internal storage" },
+                    color = BrowserMuted, fontSize = 11.sp
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            currentDirectory.parentFile?.let { parent ->
+                                if (parent.canonicalFile.path.startsWith(root.path)) currentDirectory = parent
+                            }
+                        },
+                        enabled = currentDirectory.canonicalFile != root
+                    ) { Text("← Back") }
+                    TextButton(onClick = { currentDirectory = root; search = "" }) { Text("Storage root") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { refreshToken++ }) { Text("Refresh") }
+                }
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text("Search this folder") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = BrowserMint, modifier = Modifier.height(18.dp), strokeWidth = 2.dp)
+                        Text("  Loading folder…", color = BrowserMuted, fontSize = 12.sp)
+                    }
+                }
+                error?.let { Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp) }
+                if (!loading && error == null && visibleEntries.isEmpty()) {
+                    Text(if (search.isBlank()) "This folder is empty." else "No matching items.",
+                        color = BrowserMuted, fontSize = 12.sp)
+                }
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                    items(visibleEntries, key = { it.absolutePath }) { file ->
+                        Column(
+                            Modifier.fillMaxWidth().clickable(enabled = file.isDirectory) {
+                                currentDirectory = file
+                                search = ""
+                            }.padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (file.isDirectory) "▰" else "▤",
+                                    color = BrowserMint, fontSize = 16.sp)
+                                Text(file.name, Modifier.padding(start = 10.dp).weight(1f),
+                                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                if (file.isDirectory) Text("Open ›", color = BrowserMint, fontSize = 11.sp)
+                            }
+                            Text(
+                                if (file.isDirectory) "Folder"
+                                else "${formatBytes(file.length())}  •  ${file.extension.ifBlank { "File" }}",
+                                Modifier.padding(start = 26.dp), color = BrowserMuted, fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
+                Text("Showing this folder only. Protected Android app-data locations remain restricted by Android.",
+                    color = BrowserMuted, fontSize = 10.sp, lineHeight = 15.sp)
+            }
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = -1
+    do {
+        value /= 1024.0
+        unit++
+    } while (value >= 1024.0 && unit < units.lastIndex)
+    return String.format(Locale.ROOT, "%.1f %s", value, units[unit])
+}
