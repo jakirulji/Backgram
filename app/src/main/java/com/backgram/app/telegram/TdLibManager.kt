@@ -267,7 +267,7 @@ class TdLibManager(context: Context) {
     }
 
 
-    /** Uploads the staged file as a Telegram document, waits for server confirmation, then commits its catalogue entry. */
+    /** Uploads a staged file as verified Telegram document chunks, then commits one logical file record. */
     fun uploadStagedFile() {
         val staged = mutableLocalFileState.value.stagedFile
         if (staged == null) {
@@ -284,60 +284,119 @@ class TdLibManager(context: Context) {
             }
             val actualHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             require(actualHash.equals(staged.sha256, true)) { "Staged file integrity check failed; upload cancelled." }
-            val marker = "backgram:v1:" + staged.id + ":" + staged.sha256
-            val inputDocument = TdApi.InputDocument(
-                TdApi.InputFileLocal(source.absolutePath), null, false
+
+            // Stay below Telegram's standard-account per-document ceiling with a safety margin.
+            val policy = com.backgram.app.transfer.ChunkPolicy(
+                maxUploadBytes = 1_900_000_000L,
+                safetyMarginBytes = 100_000_000L
             )
-            val content = TdApi.InputMessageDocument(
-                inputDocument,
-                TdApi.FormattedText(marker, emptyArray())
-            )
-            val sent = awaitTd(active, TdApi.SendMessage(chatId, null, null, null, null, content), 60_000L) as? TdApi.Message
-                ?: throw IllegalStateException("Telegram did not return the uploaded message.")
-            var confirmed = sent
-            val deadline = System.currentTimeMillis() + 5 * 60_000L
-            while (System.currentTimeMillis() < deadline) {
-                val current = awaitTd(active, TdApi.GetMessage(chatId, sent.id), 30_000L) as? TdApi.Message
-                    ?: throw IllegalStateException("Could not verify the Telegram upload.")
-                val sending = current.sendingState
-                if (sending is TdApi.MessageSendingStateFailed) {
-                    throw IllegalStateException("Telegram upload failed: " + sending.error.message)
+            val descriptors = if (staged.sizeBytes == 0L) emptyList()
+                else com.backgram.app.transfer.ChunkPlanner.plan(staged.sizeBytes, policy)
+            val uploadedChunks = mutableListOf<CloudChunk>()
+            val temporaryParts = mutableListOf<File>()
+            try {
+                if (descriptors.isEmpty()) {
+                    val part = File.createTempFile("backgram-empty-", ".part", app.cacheDir)
+                    temporaryParts += part
+                    val uploaded = uploadDocumentPart(active, chatId, part, staged.id, 0, staged.sha256)
+                    uploadedChunks += CloudChunk(0, 0L, 0L, staged.sha256, uploaded.first, uploaded.second)
+                } else {
+                    descriptors.forEach { descriptor ->
+                        val part = File.createTempFile("backgram-chunk-", ".part", app.cacheDir)
+                        temporaryParts += part
+                        java.io.RandomAccessFile(source, "r").use { input ->
+                            java.io.FileOutputStream(part).use { output ->
+                                input.seek(descriptor.offsetBytes)
+                                val buffer = ByteArray(64 * 1024)
+                                var remaining = descriptor.sizeBytes
+                                while (remaining > 0L) {
+                                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                    require(count > 0) { "Staged file ended while preparing chunk ${descriptor.index}." }
+                                    output.write(buffer, 0, count)
+                                    remaining -= count.toLong()
+                                }
+                                output.flush()
+                                output.fd.sync()
+                            }
+                        }
+                        val chunkHash = MessageDigest.getInstance("SHA-256")
+                        part.inputStream().buffered(64 * 1024).use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) { val n = input.read(buffer); if (n < 0) break; chunkHash.update(buffer, 0, n) }
+                        }
+                        val hash = chunkHash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        val uploaded = uploadDocumentPart(
+                            active, chatId, part, staged.id, descriptor.index.toInt(), hash
+                        )
+                        uploadedChunks += CloudChunk(
+                            descriptor.index.toInt(), descriptor.offsetBytes, descriptor.sizeBytes,
+                            hash, uploaded.first, uploaded.second
+                        )
+                    }
                 }
-                if (sending == null) { confirmed = current; break }
-                Thread.sleep(1000L)
+
+                val now = System.currentTimeMillis()
+                val cloudFile = CloudFile(
+                    id = staged.id, parentFolderId = null, name = staged.displayName,
+                    mimeType = staged.mimeType, sizeBytes = staged.sizeBytes, sha256 = staged.sha256,
+                    modifiedAtEpochMillis = now, chunks = uploadedChunks
+                )
+                val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
+                val base = snapshots.recover().snapshot?.manifest
+                    ?: throw IllegalStateException("Initialize or restore the cloud catalogue first.")
+                val journal = TdLibManifestJournalStore(active, chatId)
+                val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+                require(current.files.none { it.id == cloudFile.id }) { "This file is already registered in the cloud catalogue." }
+                val entry = ManifestJournalEntry(
+                    entryId = UUID.randomUUID().toString(), baseRevision = current.revision,
+                    revision = current.revision + 1L, createdAtEpochMillis = now,
+                    operation = JournalOperationType.UPSERT_FILE, targetId = cloudFile.id, file = cloudFile
+                )
+                journal.append(entry)
+                val events = journal.readAll()
+                val updated = ManifestJournalReplayer.replay(base, events).manifest
+                CloudManifestUiState(
+                    revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
+                    files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
+                    message = "Uploaded and verified “" + staged.displayName + "” in " + uploadedChunks.size + " Telegram chunk(s)."
+                )
+            } finally {
+                temporaryParts.forEach { it.delete() }
             }
-            require(confirmed.sendingState == null) { "Telegram upload is still pending. Keep Backgram open and retry after the connection stabilizes." }
-            val document = (confirmed.content as? TdApi.MessageDocument)?.document
-                ?: throw IllegalStateException("Telegram confirmed the message, but it is not a document.")
-            val remoteId = document.document.remote.id
-            require(remoteId.isNotBlank()) { "Telegram did not provide a reusable remote file identifier." }
-            val now = System.currentTimeMillis()
-            val cloudFile = CloudFile(
-                id = staged.id, parentFolderId = null, name = staged.displayName,
-                mimeType = staged.mimeType, sizeBytes = staged.sizeBytes, sha256 = staged.sha256,
-                modifiedAtEpochMillis = now,
-                chunks = listOf(CloudChunk(0, 0L, staged.sizeBytes, staged.sha256, confirmed.id, remoteId))
-            )
-            val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
-            val base = snapshots.recover().snapshot?.manifest
-                ?: throw IllegalStateException("Initialize or restore the cloud catalogue first.")
-            val journal = TdLibManifestJournalStore(active, chatId)
-            val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
-            require(current.files.none { it.id == cloudFile.id }) { "This file is already registered in the cloud catalogue." }
-            val entry = ManifestJournalEntry(
-                entryId = UUID.randomUUID().toString(), baseRevision = current.revision,
-                revision = current.revision + 1L, createdAtEpochMillis = now,
-                operation = JournalOperationType.UPSERT_FILE, targetId = cloudFile.id, file = cloudFile
-            )
-            journal.append(entry)
-            val events = journal.readAll()
-            val updated = ManifestJournalReplayer.replay(base, events).manifest
-            CloudManifestUiState(
-                revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
-                files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
-                message = "Uploaded and verified “" + staged.displayName + "” in Telegram Cloud."
-            )
         }
+    }
+
+    private fun uploadDocumentPart(
+        active: Client,
+        chatId: Long,
+        part: File,
+        logicalFileId: String,
+        chunkIndex: Int,
+        chunkHash: String,
+    ): Pair<Long, String> {
+        val caption = "backgram:v1:$logicalFileId:$chunkIndex:$chunkHash"
+        val inputDocument = TdApi.InputDocument(TdApi.InputFileLocal(part.absolutePath), null, false)
+        val content = TdApi.InputMessageDocument(inputDocument, TdApi.FormattedText(caption, emptyArray()))
+        val sent = awaitTd(active, TdApi.SendMessage(chatId, null, null, null, null, content), 60_000L) as? TdApi.Message
+            ?: throw IllegalStateException("Telegram did not return the uploaded chunk message.")
+        var confirmed = sent
+        val deadline = System.currentTimeMillis() + 5 * 60_000L
+        while (System.currentTimeMillis() < deadline) {
+            val current = awaitTd(active, TdApi.GetMessage(chatId, sent.id), 30_000L) as? TdApi.Message
+                ?: throw IllegalStateException("Could not verify uploaded chunk.")
+            val sending = current.sendingState
+            if (sending is TdApi.MessageSendingStateFailed) {
+                throw IllegalStateException("Telegram chunk upload failed: " + sending.error.message)
+            }
+            if (sending == null) { confirmed = current; break }
+            Thread.sleep(1000L)
+        }
+        require(confirmed.sendingState == null) { "Telegram chunk upload is still pending. Retry when the connection is stable." }
+        val document = (confirmed.content as? TdApi.MessageDocument)?.document
+            ?: throw IllegalStateException("Telegram confirmed the chunk, but it is not a document.")
+        val remoteId = document.document.remote.id
+        require(remoteId.isNotBlank()) { "Telegram did not provide a reusable remote file identifier for the chunk." }
+        return confirmed.id to remoteId
     }
 
     /** Downloads a catalogue file by fetching its original Telegram message and verifies SHA-256 before writing. */
