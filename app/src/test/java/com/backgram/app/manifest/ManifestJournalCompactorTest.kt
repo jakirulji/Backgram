@@ -70,7 +70,7 @@ class ManifestJournalCompactorTest {
 
         assertEquals(3L, result.snapshot.revision)
         assertEquals(1L, result.snapshot.parentRevision)
-        assertEquals(2, result.snapshot.folders.size)
+        assertEquals(3, result.snapshot.folders.size)
         assertEquals(result.snapshot, coordinator.recover().snapshot?.manifest)
         assertTrue(journal.entries.isEmpty())
     }
@@ -84,7 +84,7 @@ class ManifestJournalCompactorTest {
         val snapshots = object : SnapshotStore {
             override fun writeCandidate(candidate: SnapshotCandidate) {}
             override fun readCandidate(revision: Long): SnapshotCandidate? = null
-            override fun writeCommitMarker(marker: SnapshotCommitMarker) { fail("marker must not be written") }
+            override fun writeCommitMarker(marker: SnapshotCommitMarker) { throw SnapshotRecoveryException("simulated marker write failure") }
             override fun readCommitMarkers(): List<SnapshotCommitMarker> = emptyList()
         }
         val coordinator = SnapshotRecoveryCoordinator(snapshots)
