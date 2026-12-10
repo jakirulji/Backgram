@@ -35,7 +35,7 @@ class FileDurableJournalStoreTest {
     }
 
     @Test fun corruptJournalFailsClosed() {
-        val (root, store) = tempStore(); store.append(entry(1))
+        val (root, store) = tempStore(); store.append(entry(2))
         File(File(root, "journal"), "00000000000000000003.journal.json").writeText("{broken")
         try { store.readAll(); fail("Expected corrupt file rejection") } catch (_: JournalStorageException) { }
     }
