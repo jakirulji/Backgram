@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -53,6 +56,9 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var newFolderName by remember { mutableStateOf("") }
     var operationMessage by remember { mutableStateOf<String?>(null) }
+    var renameTarget by remember { mutableStateOf<File?>(null) }
+    var renameValue by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(currentDirectory, hasAllFilesAccess, refreshToken) {
         if (!hasAllFilesAccess) {
@@ -165,6 +171,10 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onOpenFile(selectedFile) }) { Text("Open") }
                             TextButton(onClick = {
+                                renameTarget = selectedFile
+                                renameValue = selectedFile.name
+                            }) { Text("Rename") }
+                            TextButton(onClick = {
                                 val source = selectedFile
                                 val base = source.nameWithoutExtension
                                 val ext = source.extension
@@ -261,6 +271,51 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     color = BrowserMuted, fontSize = 10.sp, lineHeight = 15.sp)
             }
         }
+    }
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename file") },
+            text = {
+                OutlinedTextField(
+                    value = renameValue,
+                    onValueChange = { renameValue = it },
+                    label = { Text("New file name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val name = renameValue.trim()
+                    val valid = name.isNotEmpty() && name != "." && name != ".." &&
+                        !name.contains('/') && !name.contains('\\') &&
+                        name.none { it.code < 32 } && name.length <= 255
+                    if (!valid) {
+                        operationMessage = "Enter a valid file name (1–255 characters)."
+                    } else {
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    require(target.exists() && target.isFile) { "The selected file is no longer available." }
+                                    val destination = File(target.parentFile, name)
+                                    require(destination.canonicalFile.parentFile == target.parentFile.canonicalFile) { "Invalid destination." }
+                                    require(!destination.exists()) { "A file with that name already exists." }
+                                    require(target.renameTo(destination)) { "Rename failed." }
+                                    destination.name
+                                }
+                            }
+                            result.onSuccess {
+                                operationMessage = "Renamed to " + it
+                                selectedPaths = emptySet()
+                                refreshToken++
+                            }.onFailure { operationMessage = it.message ?: "Rename failed." }
+                        }
+                        renameTarget = null
+                    }
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
+        )
     }
 }
 
