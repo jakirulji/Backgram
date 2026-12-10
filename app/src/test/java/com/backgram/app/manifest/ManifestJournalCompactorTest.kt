@@ -4,12 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ManifestJournalCompactorTest {
-    private class FakeSnapshotStore : SnapshotStore {
+    private class FakeSnapshotStore(
+        private val failCommitAfterRevision: Long? = null,
+    ) : SnapshotStore {
         val candidates = mutableMapOf<Long, SnapshotCandidate>()
         val markers = mutableListOf<SnapshotCommitMarker>()
         override fun writeCandidate(candidate: SnapshotCandidate) { candidates[candidate.revision] = candidate }
         override fun readCandidate(revision: Long): SnapshotCandidate? = candidates[revision]
-        override fun writeCommitMarker(marker: SnapshotCommitMarker) { markers += marker }
+        override fun writeCommitMarker(marker: SnapshotCommitMarker) {
+            if (failCommitAfterRevision != null && marker.revision > failCommitAfterRevision) {
+                throw SnapshotRecoveryException("simulated marker write failure")
+            }
+            markers += marker
+        }
         override fun readCommitMarkers(): List<SnapshotCommitMarker> = markers.toList()
     }
 
@@ -81,13 +88,9 @@ class ManifestJournalCompactorTest {
             folder = CloudFolder("child", "root", "Child", 20L, 20L),
         )
         val journal = FakeJournalStore(listOf(entry))
-        val snapshots = object : SnapshotStore {
-            override fun writeCandidate(candidate: SnapshotCandidate) {}
-            override fun readCandidate(revision: Long): SnapshotCandidate? = null
-            override fun writeCommitMarker(marker: SnapshotCommitMarker) { throw SnapshotRecoveryException("simulated marker write failure") }
-            override fun readCommitMarkers(): List<SnapshotCommitMarker> = emptyList()
-        }
+        val snapshots = FakeSnapshotStore(failCommitAfterRevision = 1L)
         val coordinator = SnapshotRecoveryCoordinator(snapshots)
+        coordinator.publish(base())
         assertThrows(SnapshotRecoveryException::class.java) {
             ManifestJournalCompactor(journal, coordinator).compact(base())
         }
