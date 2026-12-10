@@ -52,6 +52,29 @@ class ManifestJournalCompactorTest {
         assertEquals(2L, coordinator.recover().snapshot?.manifest?.revision)
     }
 
+    @Test fun multiEventCheckpointKeepsPreviousSnapshotAsParent() {
+        val first = ManifestJournalEntry(
+            "e2", 1L, 2L, 20L, JournalOperationType.UPSERT_FOLDER, "child",
+            folder = CloudFolder("child", "root", "Child", 20L, 20L),
+        )
+        val second = ManifestJournalEntry(
+            "e3", 2L, 3L, 30L, JournalOperationType.UPSERT_FOLDER, "grandchild",
+            folder = CloudFolder("grandchild", "child", "Grandchild", 30L, 30L),
+        )
+        val journal = FakeJournalStore(listOf(first, second))
+        val snapshots = FakeSnapshotStore()
+        val coordinator = SnapshotRecoveryCoordinator(snapshots)
+        coordinator.publish(base())
+
+        val result = ManifestJournalCompactor(journal, coordinator).compact(base())
+
+        assertEquals(3L, result.snapshot.revision)
+        assertEquals(1L, result.snapshot.parentRevision)
+        assertEquals(2, result.snapshot.folders.size)
+        assertEquals(result.snapshot, coordinator.recover().snapshot?.manifest)
+        assertTrue(journal.entries.isEmpty())
+    }
+
     @Test fun doesNotCompactWhenSnapshotCommitFails() {
         val entry = ManifestJournalEntry(
             "e2", 1L, 2L, 20L, JournalOperationType.UPSERT_FOLDER, "child",
