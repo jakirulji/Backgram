@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.backgram.app.manifest.CloudFile
 import com.backgram.app.telegram.TelegramAuthStep
 import com.backgram.app.telegram.TdLibManager
 
@@ -105,6 +106,13 @@ private fun BackgramApp(manager: TdLibManager) {
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(manager::stageLocalFile)
     }
+    var pendingCloudDownload by remember { mutableStateOf<CloudFile?>(null) }
+    var pendingCloudDelete by remember { mutableStateOf<CloudFile?>(null) }
+    val cloudDownloadPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val selected = pendingCloudDownload
+        pendingCloudDownload = null
+        if (uri != null && selected != null) manager.downloadCloudFile(selected, uri)
+    }
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -112,6 +120,22 @@ private fun BackgramApp(manager: TdLibManager) {
     var firstName by remember { mutableStateOf("") }
     var lastName by remember { mutableStateOf("") }
     var cloudFolderName by remember { mutableStateOf("") }
+
+
+    pendingCloudDelete?.let { selected ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingCloudDelete = null },
+            title = { Text("Delete from Telegram Cloud?") },
+            text = { Text("“${selected.name}” and its stored Telegram message will be permanently deleted from your Backgram Cloud group. The device original is not affected.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingCloudDelete = null
+                    manager.deleteCloudFile(selected)
+                }) { Text("Delete permanently") }
+            },
+            dismissButton = { TextButton(onClick = { pendingCloudDelete = null }) { Text("Cancel") } }
+        )
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         Column(
@@ -335,6 +359,32 @@ private fun BackgramApp(manager: TdLibManager) {
                                     }
                                     Text("Journal events retained: ${cloudManifest.journalEntries}",
                                         color = Muted, fontSize = 11.sp)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("CLOUD FILES · ${cloudManifest.files.size}", color = Mint,
+                                        fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    if (cloudManifest.files.isEmpty()) {
+                                        Text("No uploaded files yet.", color = Muted, fontSize = 12.sp)
+                                    } else {
+                                        cloudManifest.files.forEach { cloudFile ->
+                                            Surface(color = Ink, shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.fillMaxWidth()) {
+                                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    Text(cloudFile.name, color = Color.White, fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold)
+                                                    Text("${cloudFile.sizeBytes} bytes · SHA-256 stored",
+                                                        color = Muted, fontSize = 10.sp)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        TextButton(onClick = {
+                                                            pendingCloudDownload = cloudFile
+                                                            cloudDownloadPicker.launch(cloudFile.name)
+                                                        }, enabled = !cloudManifest.isWorking) { Text("Download") }
+                                                        TextButton(onClick = { pendingCloudDelete = cloudFile },
+                                                            enabled = !cloudManifest.isWorking) { Text("Delete from cloud") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     Spacer(Modifier.height(10.dp))
                                     Text("LOCAL FILE", color = Mint, fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -362,8 +412,10 @@ private fun BackgramApp(manager: TdLibManager) {
                                         SelectionContainer {
                                             Text(file.sha256, color = Muted, fontSize = 10.sp)
                                         }
-                                        Text("The original file remains untouched. Telegram upload is the next implementation step.",
+                                        Text("The original file remains untouched. Upload sends a separate copy to your private Telegram group.",
                                             color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                                        Button(onClick = { manager.uploadStagedFile() }, enabled = !cloudManifest.isWorking,
+                                            modifier = Modifier.fillMaxWidth()) { Text("Upload to Telegram Cloud") }
                                         TextButton(onClick = { manager.clearStagedFile() }) { Text("Clear staged copy") }
                                     }
                                     localFile.error?.let {
