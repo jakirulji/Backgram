@@ -95,7 +95,7 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     val children = currentDirectory.listFiles()
                         ?: throw SecurityException("Android could not read this folder.")
                     children.filter { child ->
-                        !child.name.startsWith(".backgram-trash-") &&
+                        !child.name.startsWith(".backgram-trash-") &&\n                            !child.name.startsWith(".backgram-copy-") &&
                             runCatching { child.canonicalFile.parentFile == canonicalParent }.getOrDefault(false)
                     }.sortedWith(
                         compareBy<File> { !it.isDirectory }
@@ -187,6 +187,14 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                 }
                 if (selectedPaths.size == 1) {
                     val selectedFile = entries.firstOrNull { it.absolutePath in selectedPaths }
+                    if (selectedFile != null && selectedFile.isDirectory) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                renameTarget = selectedFile
+                                renameValue = selectedFile.name
+                            }) { Text("Rename folder") }
+                        }
+                    }
                     if (selectedFile != null && selectedFile.isFile) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onOpenFile(selectedFile) }) { Text("Open") }
@@ -539,12 +547,12 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text("Rename file") },
+            title = { Text("Rename item") },
             text = {
                 OutlinedTextField(
                     value = renameValue,
                     onValueChange = { renameValue = it },
-                    label = { Text("New file name") },
+                    label = { Text("New name") },
                     singleLine = true
                 )
             },
@@ -560,7 +568,7 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                         scope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    require(target.exists() && target.isFile) { "The selected file is no longer available." }
+                                    require(target.exists()) { "The selected item is no longer available." }
                                     val destination = File(target.parentFile, name)
                                     require(destination.canonicalFile.parentFile == target.parentFile.canonicalFile) { "Invalid destination." }
                                     require(!destination.exists()) { "A file with that name already exists." }
