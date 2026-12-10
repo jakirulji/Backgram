@@ -289,7 +289,7 @@ class TdLibManager(context: Context) {
                 TdApi.InputFileLocal(source.absolutePath), null, false,
                 TdApi.FormattedText(marker, emptyArray())
             )
-            val sent = awaitTd(active, TdApi.SendMessage(chatId, 0L, null, null, null, content), 60_000L) as? TdApi.Message
+            val sent = awaitTd(active, TdApi.SendMessage(chatId, null, null, null, null, content), 60_000L) as? TdApi.Message
                 ?: throw IllegalStateException("Telegram did not return the uploaded message.")
             var confirmed = sent
             val deadline = System.currentTimeMillis() + 5 * 60_000L
