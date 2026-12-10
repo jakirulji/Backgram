@@ -184,15 +184,19 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                                     suffix++
                                     destination = File(source.parentFile, base + "_copy_" + suffix + if (ext.isBlank()) "" else "." + ext)
                                 }
-                                val copied = runCatching {
-                                    require(source.exists() && source.isFile) { "The selected file is unavailable." }
-                                    source.copyTo(destination, overwrite = false)
+                                scope.launch {
+                                    val copied = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            require(source.exists() && source.isFile) { "The selected file is unavailable." }
+                                            source.copyTo(destination, overwrite = false)
+                                        }
+                                    }
+                                    copied.onSuccess {
+                                        operationMessage = "Copied as " + destination.name
+                                        selectedPaths = emptySet()
+                                        refreshToken++
+                                    }.onFailure { operationMessage = it.message ?: "Copy failed." }
                                 }
-                                copied.onSuccess {
-                                    operationMessage = "Copied as " + destination.name
-                                    selectedPaths = emptySet()
-                                    refreshToken++
-                                }.onFailure { operationMessage = it.message ?: "Copy failed." }
                             }) { Text("Copy") }
                         }
                     }
