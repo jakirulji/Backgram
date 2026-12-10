@@ -348,118 +348,94 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
         }
     }
     if (showCopyDialog) {
-        AlertDialog(
-            onDismissRequest = { showCopyDialog = false },
-            title = { Text("Copy selected items") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Copy files and folders into an existing destination inside shared storage. Existing items will never be overwritten.")
-                    OutlinedTextField(
-                        value = copyDestination,
-                        onValueChange = { copyDestination = it },
-                        label = { Text("Destination folder path") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val targets = entries.filter { it.absolutePath in selectedPaths }
-                    val destinationPath = copyDestination.trim()
-                    showCopyDialog = false
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val destination = File(destinationPath).canonicalFile
-                                require(destination.isDirectory) { "Destination folder does not exist." }
-                                val rootPath = root.canonicalPath
-                                require(destination.path == rootPath || destination.path.startsWith(rootPath + File.separator)) {
-                                    "Destination must be inside shared storage."
-                                }
-                                targets.forEach { source ->
-                                    require(source.exists()) { "Item no longer exists: ${source.name}" }
-                                    val sourcePath = source.canonicalFile
-                                    require(sourcePath.parentFile == currentDirectory.canonicalFile) { "Selected item is outside the current folder." }
-                                    require(sourcePath != destination && !destination.path.startsWith(sourcePath.path + File.separator)) {
-                                        "A folder cannot be copied into itself or one of its descendants."
-                                    }
-                                    val target = File(destination, source.name)
-                                    require(!target.exists()) { "Destination already contains: ${source.name}" }
-                                    copyEntrySafely(source, target, root)
-                                }
-                                targets.size
+        DestinationFolderPickerDialog(
+            title = "Copy selected items",
+            root = root,
+            initialDirectory = currentDirectory,
+            actionLabel = "Copy here",
+            onDismiss = { showCopyDialog = false },
+            onChoose = { destination ->
+                val targets = entries.filter { it.absolutePath in selectedPaths }
+                showCopyDialog = false
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val safeDestination = destination.canonicalFile
+                            require(safeDestination.isDirectory) { "Destination folder does not exist." }
+                            val rootPath = root.canonicalPath
+                            require(safeDestination.path == rootPath || safeDestination.path.startsWith(rootPath + File.separator)) {
+                                "Destination must be inside shared storage."
                             }
+                            targets.forEach { source ->
+                                require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                val sourcePath = source.canonicalFile
+                                require(sourcePath.parentFile == currentDirectory.canonicalFile) { "Selected item is outside the current folder." }
+                                require(sourcePath != safeDestination && !safeDestination.path.startsWith(sourcePath.path + File.separator)) {
+                                    "A folder cannot be copied into itself or one of its descendants."
+                                }
+                                val target = File(safeDestination, source.name)
+                                require(!target.exists()) { "Destination already contains: ${source.name}" }
+                                copyEntrySafely(source, target, root)
+                            }
+                            targets.size
                         }
-                        result.onSuccess { count ->
-                            operationMessage = "$count item(s) copied."
-                            selectedPaths = emptySet()
-                            refreshToken++
-                        }.onFailure { operationMessage = it.message ?: "Copy failed. Incomplete temporary copies were cleaned up where possible." }
                     }
-                }) { Text("Copy here") }
-            },
-            dismissButton = { TextButton(onClick = { showCopyDialog = false }) { Text("Cancel") } }
+                    result.onSuccess { count ->
+                        operationMessage = "$count item(s) copied."
+                        selectedPaths = emptySet()
+                        refreshToken++
+                    }.onFailure { operationMessage = it.message ?: "Copy failed. Incomplete temporary copies were cleaned up where possible." }
+                }
+            }
         )
     }
 
     if (showMoveDialog) {
-        AlertDialog(
-            onDismissRequest = { showMoveDialog = false },
-            title = { Text("Move selected items") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter an existing destination folder path inside shared storage. Existing items will never be overwritten.")
-                    OutlinedTextField(
-                        value = moveDestination,
-                        onValueChange = { moveDestination = it },
-                        label = { Text("Destination folder path") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val targets = entries.filter { it.absolutePath in selectedPaths }
-                    val destinationPath = moveDestination.trim()
-                    showMoveDialog = false
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            val moved = mutableListOf<Pair<File, File>>()
-                            runCatching {
-                                val rootPath = root.canonicalPath
-                                val destination = File(destinationPath).canonicalFile
-                                require(destination.isDirectory) { "Destination folder does not exist." }
-                                require(destination.path == rootPath || destination.path.startsWith(rootPath + File.separator)) {
-                                    "Destination must be inside shared storage."
+        DestinationFolderPickerDialog(
+            title = "Move selected items",
+            root = root,
+            initialDirectory = currentDirectory,
+            actionLabel = "Move here",
+            onDismiss = { showMoveDialog = false },
+            onChoose = { destination ->
+                val targets = entries.filter { it.absolutePath in selectedPaths }
+                showMoveDialog = false
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        val moved = mutableListOf<Pair<File, File>>()
+                        runCatching {
+                            val rootPath = root.canonicalPath
+                            val safeDestination = destination.canonicalFile
+                            require(safeDestination.isDirectory) { "Destination folder does not exist." }
+                            require(safeDestination.path == rootPath || safeDestination.path.startsWith(rootPath + File.separator)) {
+                                "Destination must be inside shared storage."
+                            }
+                            targets.forEach { source ->
+                                val sourcePath = source.canonicalFile
+                                require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                require(sourcePath.parentFile == currentDirectory.canonicalFile) { "Selected item is outside the current folder." }
+                                require(sourcePath != safeDestination && !safeDestination.path.startsWith(sourcePath.path + File.separator)) {
+                                    "A folder cannot be moved into itself or one of its descendants."
                                 }
-                                targets.forEach { source ->
-                                    val sourcePath = source.canonicalFile
-                                    require(source.exists()) { "Item no longer exists: ${source.name}" }
-                                    require(sourcePath.parentFile == currentDirectory.canonicalFile) { "Selected item is outside the current folder." }
-                                    require(sourcePath != destination && !destination.path.startsWith(sourcePath.path + File.separator)) {
-                                        "A folder cannot be moved into itself or one of its descendants."
-                                    }
-                                    val target = File(destination, source.name)
-                                    require(!target.exists()) { "Destination already contains: ${source.name}" }
-                                    require(source.renameTo(target)) { "Move failed for ${source.name}. The destination may be on an unsupported filesystem." }
-                                    moved += source to target
-                                }
-                                moved.toList()
-                            }.onFailure {
-                                moved.asReversed().forEach { (source, target) ->
-                                    if (target.exists() && !source.exists()) target.renameTo(source)
-                                }
+                                val target = File(safeDestination, source.name)
+                                require(!target.exists()) { "Destination already contains: ${source.name}" }
+                                require(source.renameTo(target)) { "Move failed for ${source.name}. The destination may be on an unsupported filesystem." }
+                                moved += source to target
+                            }
+                            moved.toList()
+                        }.onFailure {
+                            moved.asReversed().forEach { (source, target) ->
+                                if (target.exists() && !source.exists()) target.renameTo(source)
                             }
                         }
-                        result.onSuccess { batch ->
-                            selectedPaths = emptySet()
-                            operationMessage = "${batch.size} item(s) moved successfully."
-                            refreshToken++
-                        }.onFailure { operationMessage = it.message ?: "Move failed; completed moves were rolled back where possible." }
                     }
-                }) { Text("Move here") }
-            },
-            dismissButton = { TextButton(onClick = { showMoveDialog = false }) { Text("Cancel") } }
+                    result.onSuccess { batch ->
+                        selectedPaths = emptySet()
+                        operationMessage = "${batch.size} item(s) moved successfully."
+                        refreshToken++
+                    }.onFailure { operationMessage = it.message ?: "Move failed; completed moves were rolled back where possible." }
+                }
+            }
         )
     }
 
@@ -681,4 +657,114 @@ private fun copyEntrySafely(source: File, destination: File, sharedRoot: File) {
         staging.deleteRecursively()
         throw failure
     }
+}
+
+@Composable
+private fun DestinationFolderPickerDialog(
+    title: String,
+    root: File,
+    initialDirectory: File,
+    actionLabel: String,
+    onDismiss: () -> Unit,
+    onChoose: (File) -> Unit
+) {
+    var directory by remember(root, initialDirectory) { mutableStateOf(initialDirectory) }
+    var folders by remember { mutableStateOf<List<File>>(emptyList()) }
+    var loadingFolders by remember { mutableStateOf(false) }
+    var pickerError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(directory, root) {
+        loadingFolders = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val safeRoot = root.canonicalFile
+                val safeDirectory = directory.canonicalFile
+                require(safeDirectory.path == safeRoot.path ||
+                    safeDirectory.path.startsWith(safeRoot.path + File.separator)) {
+                    "Folder is outside shared storage."
+                }
+                require(safeDirectory.isDirectory) { "This folder is no longer available." }
+                (safeDirectory.listFiles() ?: throw SecurityException("Could not read this folder."))
+                    .filter { child ->
+                        child.isDirectory &&
+                            runCatching {
+                                val canonical = child.canonicalFile
+                                canonical.parentFile == safeDirectory &&
+                                    (canonical.path == safeRoot.path ||
+                                        canonical.path.startsWith(safeRoot.path + File.separator))
+                            }.getOrDefault(false)
+                    }
+                    .sortedBy { it.name.lowercase(Locale.ROOT) }
+            }
+        }
+        result.onSuccess {
+            folders = it
+            pickerError = null
+        }.onFailure {
+            folders = emptyList()
+            pickerError = it.message ?: "Could not list folders."
+        }
+        loadingFolders = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    directory.canonicalPath.removePrefix(root.canonicalPath).ifBlank { "Internal storage" },
+                    color = BrowserMuted,
+                    fontSize = 11.sp
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            directory.parentFile?.let { parent ->
+                                val safeParent = runCatching { parent.canonicalFile }.getOrNull()
+                                val safeRoot = runCatching { root.canonicalFile }.getOrNull()
+                                if (safeParent != null && safeRoot != null &&
+                                    (safeParent == safeRoot || safeParent.path.startsWith(safeRoot.path + File.separator))) {
+                                    directory = safeParent
+                                }
+                            }
+                        },
+                        enabled = runCatching { directory.canonicalFile != root.canonicalFile }.getOrDefault(false)
+                    ) { Text("← Back") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { directory = root }) { Text("Storage root") }
+                }
+                Text("Choose a destination folder. Tap a folder to open it, then select the current folder.",
+                    color = BrowserMuted, fontSize = 11.sp, lineHeight = 16.sp)
+                if (loadingFolders) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = BrowserMint, modifier = Modifier.height(18.dp), strokeWidth = 2.dp)
+                        Text("  Loading folders…", color = BrowserMuted, fontSize = 12.sp)
+                    }
+                }
+                pickerError?.let { Text(it, color = Color(0xFFFF9B91), fontSize = 11.sp) }
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
+                    items(folders, key = { it.absolutePath }) { folder ->
+                        TextButton(
+                            onClick = { directory = folder },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("▰  ${folder.name}", modifier = Modifier.fillMaxWidth(), color = Color.White)
+                        }
+                    }
+                }
+                if (!loadingFolders && pickerError == null && folders.isEmpty()) {
+                    Text("No subfolders here.", color = BrowserMuted, fontSize = 11.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onChoose(directory.canonicalFile) },
+                enabled = !loadingFolders && pickerError == null &&
+                    runCatching { directory.canonicalFile.isDirectory }.getOrDefault(false)
+            ) { Text(actionLabel) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
