@@ -4,6 +4,10 @@ import android.os.Bundle
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.webkit.MimeTypeMap
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -171,6 +175,19 @@ private fun BackgramApp(manager: TdLibManager) {
                                 Uri.parse("package:${context.packageName}")
                             )
                             allFilesAccessSettings.launch(intent)
+                        }
+                    },
+                    onOpenFile = { file ->
+                        runCatching {
+                            val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+                            val view = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, mime)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(view, "Open with"))
+                        }.onFailure {
+                            Toast.makeText(context, "No compatible app found, or file could not be opened.", Toast.LENGTH_LONG).show()
                         }
                     }
                 )
