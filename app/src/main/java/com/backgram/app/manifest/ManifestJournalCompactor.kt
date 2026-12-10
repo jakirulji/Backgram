@@ -20,7 +20,8 @@ class ManifestJournalCompactor(
         val replay = ManifestJournalReplayer.replay(baseSnapshot, retained)
         // A checkpoint's parent is the previously committed snapshot, not the last
         // journal revision folded into this snapshot.
-        val target = replay.manifest.copy(parentRevision = baseSnapshot.revision)
+        val target = if (replay.manifest.revision == baseSnapshot.revision) replay.manifest
+            else replay.manifest.copy(parentRevision = baseSnapshot.revision)
 
         val marker = if (target.revision == baseSnapshot.revision) {
             val recovered = snapshotCoordinator.recover().snapshot
