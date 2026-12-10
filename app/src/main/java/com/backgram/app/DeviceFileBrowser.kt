@@ -2,6 +2,8 @@ package com.backgram.app
 
 import android.os.Environment
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +50,9 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var error by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf("") }
     var refreshToken by remember { mutableStateOf(0) }
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var newFolderName by remember { mutableStateOf("") }
+    var operationMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(currentDirectory, hasAllFilesAccess, refreshToken) {
         if (!hasAllFilesAccess) {
@@ -112,6 +117,60 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     TextButton(onClick = { refreshToken++ }) { Text("Refresh") }
                 }
                 OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = { Text("New folder name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = {
+                        val name = newFolderName.trim()
+                        val valid = name.isNotEmpty() && name != "." && name != ".." &&
+                            !name.contains('/') && !name.contains('\\\\') &&
+                            name.none { it.code < 32 } && name.length <= 255
+                        if (!valid) {
+                            operationMessage = "Enter a valid folder name (1–255 characters)."
+                        } else {
+                            val destination = File(currentDirectory, name)
+                            val created = runCatching {
+                                require(destination.canonicalFile.parentFile == currentDirectory.canonicalFile) {
+                                    "Invalid folder path."
+                                }
+                                if (destination.exists()) false else destination.mkdir()
+                            }.getOrElse {
+                                operationMessage = it.message ?: "Could not create folder."
+                                false
+                            }
+                            if (created) {
+                                operationMessage = "Folder created."
+                                newFolderName = ""
+                                refreshToken++
+                            } else if (operationMessage == null) {
+                                operationMessage = "A file or folder with this name already exists, or creation failed."
+                            }
+                        }
+                    }, enabled = newFolderName.isNotBlank()) { Text("Create folder") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        selectedPaths = if (selectedPaths.size == visibleEntries.size) emptySet()
+                            else visibleEntries.map { it.absolutePath }.toSet()
+                    }, enabled = visibleEntries.isNotEmpty()) {
+                        Text(if (selectedPaths.size == visibleEntries.size && visibleEntries.isNotEmpty()) "Clear" else "Select all")
+                    }
+                }
+                if (selectedPaths.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${selectedPaths.size} selected", color = BrowserMint, fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { selectedPaths = emptySet() }) { Text("Clear selection") }
+                    }
+                }
+                operationMessage?.let { message ->
+                    Text(message, color = BrowserMuted, fontSize = 11.sp)
+                }
+                OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
                     label = { Text("Search this folder") },
@@ -131,11 +190,28 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                 }
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
                     items(visibleEntries, key = { it.absolutePath }) { file ->
+                        val selected = file.absolutePath in selectedPaths
                         Column(
-                            Modifier.fillMaxWidth().clickable(enabled = file.isDirectory) {
-                                currentDirectory = file
-                                search = ""
-                            }.padding(vertical = 8.dp),
+                            Modifier.fillMaxWidth()
+                                .background(if (selected) Color(0xFF29463B) else Color.Transparent,
+                                    RoundedCornerShape(10.dp))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectedPaths.isNotEmpty()) {
+                                            selectedPaths = if (selected) selectedPaths - file.absolutePath
+                                                else selectedPaths + file.absolutePath
+                                        } else if (file.isDirectory) {
+                                            currentDirectory = file
+                                            search = ""
+                                            selectedPaths = emptySet()
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedPaths = if (selected) selectedPaths - file.absolutePath
+                                            else selectedPaths + file.absolutePath
+                                    }
+                                )
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,7 +219,7 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                                     color = BrowserMint, fontSize = 16.sp)
                                 Text(file.name, Modifier.padding(start = 10.dp).weight(1f),
                                     color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                if (file.isDirectory) Text("Open ›", color = BrowserMint, fontSize = 11.sp)
+                                if (file.isDirectory && selectedPaths.isEmpty()) Text("Open ›", color = BrowserMint, fontSize = 11.sp)
                             }
                             Text(
                                 if (file.isDirectory) "Folder"
