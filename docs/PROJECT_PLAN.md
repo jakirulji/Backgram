@@ -761,3 +761,10 @@ The source now includes a Telegram-backed append-only journal adapter and a firs
 This remains source-level work only. It has not been Gradle-compiled or device-tested. Telegram does not offer an atomic compare-and-swap primitive for this message protocol, so simultaneous writes from multiple devices can race on a revision. Do not enable concurrent multi-device writes or rely on the cloud as the only copy of important data.
 
 **Remaining critical milestones:** (1) compile and execute unit tests; (2) test group permissions and journal/snapshot operations on the user's Telegram account; (3) design safe multi-device write coordination or explicit single-writer mode; (4) implement SAF file selection and Telegram media upload/download with bounded-memory chunking, resumable checkpoints, and checksum verification; (5) integrate file records into journal events; (6) test restore on a fresh install/second device; (7) implement encryption and recovery-key UX; (8) complete conflict resolution, retention/deletion, and release validation.
+
+
+## 24. Android SAF file intake milestone (2026-12-11)
+
+Implemented the first local-file intake layer: the system Open Document picker selects a document, Backgram streams it into app-private staging with a 64 KiB buffer, calculates SHA-256 in the same pass, captures display name/MIME type/byte size, and leaves the original untouched. The UI displays the staged metadata and allows the temporary copy to be cleared.
+
+This is not yet cloud upload. No Telegram message is created and no cloud manifest file record is published. The next transfer milestone is TDLib document upload with durable message/file references, followed by verified download/reconstruction. Chunk sizing must be based on a verified Telegram Free upload limit and retain bounded-memory streaming.
