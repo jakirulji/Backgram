@@ -497,10 +497,51 @@ class TdLibManager(context: Context) {
             }
             require(expectedOffset == cloudFile.sizeBytes) { "Cloud chunks do not cover the complete logical file." }
 
-            val assembled = File.createTempFile("backgram-download-", ".verified", app.cacheDir)
+            val sessionId = "download-" + MessageDigest.getInstance("SHA-256")
+                .digest(cloudFile.id.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val downloadDirectory = File(app.filesDir, "backgram-downloads").apply { mkdirs() }
+            val assembled = File(downloadDirectory, "$sessionId.partial")
+            val planned = ordered.map { chunk ->
+                TransferChunkSession(chunk.index, chunk.offsetBytes, chunk.sizeBytes, sha256 = chunk.sha256)
+            }
+            var session = transferSessionStore.get(sessionId) ?: transferSessionStore.save(TransferSession(
+                id = sessionId,
+                direction = TransferDirection.DOWNLOAD,
+                logicalFileId = cloudFile.id,
+                displayName = cloudFile.name,
+                localPath = assembled.absolutePath,
+                destinationUri = destination.toString(),
+                mimeType = cloudFile.mimeType,
+                sizeBytes = cloudFile.sizeBytes,
+                fileSha256 = cloudFile.sha256,
+                chunks = planned,
+                createdAtEpochMs = System.currentTimeMillis()
+            ))
+            require(session.direction == TransferDirection.DOWNLOAD &&
+                session.logicalFileId == cloudFile.id &&
+                session.sizeBytes == cloudFile.sizeBytes &&
+                session.fileSha256.equals(cloudFile.sha256, true) &&
+                session.chunks.map { Triple(it.index, it.offsetBytes, it.sizeBytes) } ==
+                    planned.map { Triple(it.index, it.offsetBytes, it.sizeBytes) }) {
+                "A saved download session does not match this cloud file."
+            }
+            session = transferSessionStore.save(session.copy(
+                destinationUri = destination.toString(),
+                status = TransferStatus.RUNNING,
+                lastError = null
+            ))
             try {
                 java.io.RandomAccessFile(assembled, "rw").use { output ->
                     ordered.forEach { chunk ->
+                        val saved = session.chunks[chunk.index]
+                        val alreadyVerified = saved.status == TransferChunkStatus.COMPLETED &&
+                            saved.sha256.equals(chunk.sha256, true) &&
+                            assembled.isFile &&
+                            assembled.length() >= chunk.offsetBytes + chunk.sizeBytes &&
+                            hashFileRange(assembled, chunk.offsetBytes, chunk.sizeBytes).equals(chunk.sha256, true)
+                        if (alreadyVerified) return@forEach
+
                         val message = awaitTd(active, TdApi.GetMessage(chatId, chunk.telegramMessageId), 30_000L) as? TdApi.Message
                             ?: throw IllegalStateException("Telegram cloud message for chunk ${chunk.index} could not be found.")
                         val document = (message.content as? TdApi.MessageDocument)?.document
@@ -515,32 +556,35 @@ class TdLibManager(context: Context) {
                         require(part.isFile && part.length() == chunk.sizeBytes) {
                             "Downloaded chunk ${chunk.index} has an unexpected size."
                         }
-                        val chunkDigest = MessageDigest.getInstance("SHA-256")
+                        val actualChunkHash = hashFileRange(part, 0L, part.length())
+                        require(actualChunkHash.equals(chunk.sha256, true)) {
+                            "SHA-256 mismatch in downloaded chunk ${chunk.index}; destination was not changed."
+                        }
                         part.inputStream().buffered(64 * 1024).use { input ->
                             val buffer = ByteArray(64 * 1024)
                             output.seek(chunk.offsetBytes)
                             while (true) {
                                 val count = input.read(buffer)
                                 if (count < 0) break
-                                chunkDigest.update(buffer, 0, count)
                                 output.write(buffer, 0, count)
                             }
                         }
-                        val actualChunkHash = chunkDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                        require(actualChunkHash.equals(chunk.sha256, true)) {
-                            "SHA-256 mismatch in downloaded chunk ${chunk.index}; destination was not changed."
-                        }
+                        output.setLength(cloudFile.sizeBytes)
+                        output.fd.sync()
+                        val updatedChunks = session.chunks.toMutableList()
+                        updatedChunks[chunk.index] = saved.copy(
+                            sha256 = chunk.sha256,
+                            status = TransferChunkStatus.COMPLETED,
+                            telegramMessageId = chunk.telegramMessageId,
+                            telegramFileId = chunk.telegramFileId
+                        )
+                        session = transferSessionStore.save(session.copy(chunks = updatedChunks))
                     }
                     output.setLength(cloudFile.sizeBytes)
                     output.fd.sync()
                 }
 
-                val wholeDigest = MessageDigest.getInstance("SHA-256")
-                assembled.inputStream().buffered(64 * 1024).use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) { val count = input.read(buffer); if (count < 0) break; wholeDigest.update(buffer, 0, count) }
-                }
-                val actualWholeHash = wholeDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                val actualWholeHash = hashFileRange(assembled, 0L, assembled.length())
                 require(actualWholeHash.equals(cloudFile.sha256, true)) {
                     "Whole-file SHA-256 mismatch; destination was not changed."
                 }
@@ -554,14 +598,33 @@ class TdLibManager(context: Context) {
                         out.flush()
                     }
                 }
+                transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
                 mutableManifestState.value.copy(
                     isWorking = false,
                     message = "Downloaded and SHA-256 verified: " + cloudFile.name
                 )
-            } finally {
-                assembled.delete()
+            } catch (t: Throwable) {
+                transferSessionStore.save(session.copy(status = TransferStatus.FAILED, lastError = t.message ?: "Download interrupted."))
+                throw t
             }
         }
+    }
+
+    private fun hashFileRange(file: File, offset: Long, length: Long): String {
+        require(offset >= 0L && length >= 0L && file.isFile && file.length() >= offset + length)
+        val digest = MessageDigest.getInstance("SHA-256")
+        java.io.RandomAccessFile(file, "r").use { input ->
+            input.seek(offset)
+            val buffer = ByteArray(64 * 1024)
+            var remaining = length
+            while (remaining > 0L) {
+                val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                require(count > 0) { "File ended while verifying a transfer chunk." }
+                digest.update(buffer, 0, count)
+                remaining -= count.toLong()
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     /** Deletes the Telegram message first, then writes the durable manifest tombstone. */
