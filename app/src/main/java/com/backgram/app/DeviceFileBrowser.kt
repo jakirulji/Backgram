@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 private val BrowserPanel = Color(0xFF1A2521)
 private val BrowserMint = Color(0xFF8CE0B5)
@@ -58,6 +59,8 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var operationMessage by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
     var renameValue by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var undoBatch by remember { mutableStateOf<List<Pair<File, File>>>(emptyList()) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(currentDirectory, hasAllFilesAccess, refreshToken) {
@@ -76,7 +79,8 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     val children = currentDirectory.listFiles()
                         ?: throw SecurityException("Android could not read this folder.")
                     children.filter { child ->
-                        runCatching { child.canonicalFile.parentFile == canonicalParent }.getOrDefault(false)
+                        !child.name.startsWith(".backgram-trash-") &&
+                            runCatching { child.canonicalFile.parentFile == canonicalParent }.getOrDefault(false)
                     }.sortedWith(
                         compareBy<File> { !it.isDirectory }
                             .thenBy { it.name.lowercase(Locale.ROOT) }
@@ -206,7 +210,32 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                         Text("${selectedPaths.size} selected", color = BrowserMint, fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
                         TextButton(onClick = { selectedPaths = emptySet() }) { Text("Clear selection") }
+                    }
+                }
+                if (undoBatch.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Items moved to Backgram trash (undo available)", color = BrowserMuted, fontSize = 11.sp)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            val batch = undoBatch
+                            scope.launch {
+                                val restored = withContext(Dispatchers.IO) {
+                                    batch.asReversed().map { (original, trashed) ->
+                                        runCatching {
+                                            require(trashed.exists()) { "Trashed item is missing: ${trashed.name}" }
+                                            require(!original.exists()) { "Original name is already in use: ${original.name}" }
+                                            require(trashed.renameTo(original)) { "Could not restore ${original.name}" }
+                                        }
+                                    }
+                                }
+                                val failures = restored.count { it.isFailure }
+                                undoBatch = batch.filter { (_, trashed) -> trashed.exists() }
+                                operationMessage = if (failures == 0) "Delete undone." else "$failures item(s) could not be restored."
+                                refreshToken++
+                            }
+                        }) { Text("Undo") }
                     }
                 }
                 operationMessage?.let { message ->
@@ -276,6 +305,46 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
             }
         }
     }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Move selected items to trash?") },
+            text = { Text("Selected files and folders will be hidden in their original locations. You can undo this action from the current screen. Nothing is permanently deleted.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    val targets = entries.filter { it.absolutePath in selectedPaths }
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            val moved = mutableListOf<Pair<File, File>>()
+                            runCatching {
+                                targets.forEach { source ->
+                                    require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                    require(source.canonicalFile.parentFile == currentDirectory.canonicalFile) { "Item is outside the current folder." }
+                                    val hidden = File(source.parentFile, ".backgram-trash-" + UUID.randomUUID().toString() + "-" + source.name)
+                                    require(!hidden.exists() && source.renameTo(hidden)) { "Could not move ${source.name} to trash." }
+                                    moved += source to hidden
+                                }
+                                moved.toList()
+                            }.onFailure {
+                                moved.asReversed().forEach { (original, hidden) ->
+                                    if (hidden.exists() && !original.exists()) hidden.renameTo(original)
+                                }
+                            }
+                        }
+                        result.onSuccess { batch ->
+                            undoBatch = batch
+                            selectedPaths = emptySet()
+                            operationMessage = "${batch.size} item(s) moved to trash. Use Undo to restore."
+                            refreshToken++
+                        }.onFailure { operationMessage = it.message ?: "Delete failed; completed changes were rolled back where possible." }
+                    }
+                }) { Text("Move to trash") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
+    }
+
     renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
