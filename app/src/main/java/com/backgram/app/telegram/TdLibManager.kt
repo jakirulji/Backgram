@@ -285,8 +285,11 @@ class TdLibManager(context: Context) {
             val actualHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             require(actualHash.equals(staged.sha256, true)) { "Staged file integrity check failed; upload cancelled." }
             val marker = "backgram:v1:" + staged.id + ":" + staged.sha256
+            val inputDocument = TdApi.InputDocument(
+                TdApi.InputFileLocal(source.absolutePath), null, false
+            )
             val content = TdApi.InputMessageDocument(
-                TdApi.InputFileLocal(source.absolutePath), null, false,
+                inputDocument,
                 TdApi.FormattedText(marker, emptyArray())
             )
             val sent = awaitTd(active, TdApi.SendMessage(chatId, null, null, null, null, content), 60_000L) as? TdApi.Message
