@@ -19,30 +19,30 @@ class FileDurableJournalStoreTest {
 
     @Test fun appendPersistsAcrossStoreInstancesAndKeepsRevisionOrder() {
         val (root, first) = tempStore()
-        first.append(entry(2)); first.append(entry(1))
+        first.append(entry(3)); first.append(entry(2))
         val reopened = FileDurableJournalStore(File(root, "journal"))
-        assertEquals(listOf(1L, 2L), reopened.readAll().map { it.revision })
+        assertEquals(listOf(2L, 3L), reopened.readAll().map { it.revision })
     }
 
     @Test fun identicalAppendIsIdempotentButConflictsAreRejected() {
-        val (_, store) = tempStore(); val original = entry(1)
+        val (_, store) = tempStore(); val original = entry(2)
         store.append(original); store.append(original)
         assertEquals(1, store.readAll().size)
         try { store.append(original.copy(targetId = "different", folder = original.folder!!.copy(id = "different"))); fail("Expected entry ID conflict") }
         catch (_: JournalStorageException) { }
-        try { store.append(entry(1, "another-id")); fail("Expected revision conflict") }
+        try { store.append(entry(2, "another-id")); fail("Expected revision conflict") }
         catch (_: JournalStorageException) { }
     }
 
     @Test fun corruptJournalFailsClosed() {
         val (root, store) = tempStore(); store.append(entry(1))
-        File(File(root, "journal"), "00000000000000000002.journal.json").writeText("{broken")
+        File(File(root, "journal"), "00000000000000000003.journal.json").writeText("{broken")
         try { store.readAll(); fail("Expected corrupt file rejection") } catch (_: JournalStorageException) { }
     }
 
     @Test fun compactionRemovesOnlyCoveredEntries() {
-        val (_, store) = tempStore(); store.append(entry(1)); store.append(entry(2)); store.append(entry(3))
-        assertEquals(2, store.compactThrough(2))
-        assertEquals(listOf(3L), store.readAll().map { it.revision })
+        val (_, store) = tempStore(); store.append(entry(2)); store.append(entry(3)); store.append(entry(4))
+        assertEquals(2, store.compactThrough(3))
+        assertEquals(listOf(4L), store.readAll().map { it.revision })
     }
 }
