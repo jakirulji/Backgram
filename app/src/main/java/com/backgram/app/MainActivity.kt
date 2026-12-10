@@ -2,6 +2,8 @@ package com.backgram.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +69,10 @@ private fun BackgramApp(manager: TdLibManager) {
     val state by manager.state.collectAsState()
     val cloudGroup by manager.cloudGroupState.collectAsState()
     val cloudManifest by manager.manifestState.collectAsState()
+    val localFile by manager.localFileState.collectAsState()
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(manager::stageLocalFile)
+    }
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -238,6 +244,40 @@ private fun BackgramApp(manager: TdLibManager) {
                                     }
                                     Text("Journal events retained: ${cloudManifest.journalEntries}",
                                         color = Muted, fontSize = 11.sp)
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("LOCAL FILE", color = Mint, fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    Button(
+                                        onClick = { documentPicker.launch(arrayOf("*/*")) },
+                                        enabled = !localFile.isWorking,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(if (localFile.isWorking) "Preparing selected file…" else "Choose a file from this device")
+                                    }
+                                    if (localFile.isWorking) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            CircularProgressIndicator(color = Mint, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Text("Copying to private staging and calculating SHA-256…",
+                                                Modifier.padding(start = 9.dp), color = Muted, fontSize = 12.sp)
+                                        }
+                                    }
+                                    localFile.stagedFile?.let { file ->
+                                        Text("READY FOR TRANSFER", color = Mint, fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                        Text(file.displayName, color = Color.White, fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold)
+                                        Text("Size: ${file.sizeBytes} bytes · SHA-256 verified",
+                                            color = Muted, fontSize = 11.sp)
+                                        SelectionContainer {
+                                            Text(file.sha256, color = Muted, fontSize = 10.sp)
+                                        }
+                                        Text("The original file remains untouched. Telegram upload is the next implementation step.",
+                                            color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                                        TextButton(onClick = { manager.clearStagedFile() }) { Text("Clear staged copy") }
+                                    }
+                                    localFile.error?.let {
+                                        Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp, lineHeight = 18.sp)
+                                    }
                                     Button(
                                         onClick = { manager.restoreOrInitializeCloudManifest() },
                                         enabled = !cloudManifest.isWorking,
