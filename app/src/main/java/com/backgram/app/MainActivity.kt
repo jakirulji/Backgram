@@ -1,6 +1,11 @@
 package com.backgram.app
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +76,15 @@ private fun BackgramApp(manager: TdLibManager) {
     val cloudGroup by manager.cloudGroupState.collectAsState()
     val cloudManifest by manager.manifestState.collectAsState()
     val localFile by manager.localFileState.collectAsState()
+    val context = LocalContext.current
+    var hasAllFilesAccess by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager())
+    }
+    val allFilesAccessSettings = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasAllFilesAccess = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+    }
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(manager::stageLocalFile)
     }
@@ -100,7 +115,39 @@ private fun BackgramApp(manager: TdLibManager) {
                 Spacer(Modifier.height(14.dp))
                 Text("Connect your Telegram account to create your private cloud library.",
                     color = Muted, fontSize = 14.sp, lineHeight = 22.sp)
-                Spacer(Modifier.height(30.dp))
+                Spacer(Modifier.height(18.dp))
+                Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("DEVICE STORAGE ACCESS", color = Mint, fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(
+                            if (hasAllFilesAccess) "All files access is enabled."
+                            else "Allow Backgram to browse and manage files across shared device storage.",
+                            color = Color.White, fontSize = 13.sp, lineHeight = 19.sp
+                        )
+                        Button(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= 30) {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                    allFilesAccessSettings.launch(intent)
+                                } else {
+                                    hasAllFilesAccess = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (hasAllFilesAccess) "Storage access enabled" else "Grant full storage access")
+                        }
+                        Text(
+                            "Android restricts protected app-data folders. Access to shared storage depends on this system permission.",
+                            color = Muted, fontSize = 11.sp, lineHeight = 16.sp
+                        )
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
                 Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
