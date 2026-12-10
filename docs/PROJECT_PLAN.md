@@ -768,3 +768,8 @@ This remains source-level work only. It has not been Gradle-compiled or device-t
 Implemented the first local-file intake layer: the system Open Document picker selects a document, Backgram streams it into app-private staging with a 64 KiB buffer, calculates SHA-256 in the same pass, captures display name/MIME type/byte size, and leaves the original untouched. The UI displays the staged metadata and allows the temporary copy to be cleared.
 
 This is not yet cloud upload. No Telegram message is created and no cloud manifest file record is published. The next transfer milestone is TDLib document upload with durable message/file references, followed by verified download/reconstruction. Chunk sizing must be based on a verified Telegram Free upload limit and retain bounded-memory streaming.
+
+
+## 25. Full shared-storage access groundwork (2026-12-11)
+
+Backgram's manifest now declares Android `MANAGE_EXTERNAL_STORAGE` plus legacy external-storage permissions for older releases. The UI provides an explicit user-triggered system Settings route for Android 11+ All files access and checks the grant on return. This is permission groundwork, not a completed file manager: directory browsing, copy/move/rename/delete, search, and media categorization still need implementation. Protected app-data locations remain restricted by Android. Google Play approval for broad storage access is policy-controlled.
