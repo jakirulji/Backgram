@@ -65,6 +65,7 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 
 ## Synchronization and file manager
 
+- [x] Basic virtual top-level folder creation UI backed by Telegram journal events
 - [ ] Local file browsing through SAF/MediaStore
 - [ ] Virtual folder tree UI
 - [ ] Room database integration
@@ -125,3 +126,13 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - Append performs read-before-write conflict checks and read-back verification; identical retries are accepted.
 
 **Critical limitations:** this adapter has not been Gradle-compiled or device-tested. Telegram does not provide a transaction or compare-and-swap primitive for this protocol; concurrent appends from two devices can race on the same revision. The implementation detects conflicting committed revisions and fails closed, but it does not yet provide distributed serialization. It is not wired into a user-facing file/folder mutation flow, and the snapshot/journal stores still need an end-to-end recovery test. Do not rely on this for valuable data yet.
+
+
+## Telegram journal and virtual-folder integration update (2026-12-11)
+
+- Connected TdLibManifestJournalStore to the cloud-catalogue restore path. Recovery now replays committed Telegram journal events over the newest valid committed snapshot.
+- Added top-level virtual-folder creation in the app. Folder creation is persisted as an immutable UPSERT_FOLDER journal event and read back through journal replay.
+- Added automatic snapshot checkpointing when the active journal reaches 100 events. The checkpoint is published and verified before a Telegram compaction watermark is written; old Telegram messages are retained rather than deleted.
+- Added folder and journal-event status to the cloud catalogue UI.
+
+**Still incomplete and unverified:** no Gradle compilation has been run; no Telegram journal or folder operation has been exercised on a device; there is no distributed transaction/lease for simultaneous writes from multiple devices; actual SAF file browsing, upload/download, resumable transfers, two-way sync, conflict resolution, encryption of user file contents, and second-device end-to-end restore remain unfinished. Do not use this build as the sole copy of important files.
