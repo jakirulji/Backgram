@@ -38,6 +38,7 @@ data class TransferSession(
     val logicalFileId: String,
     val displayName: String,
     val localPath: String,
+    val originalUri: String? = null,
     val destinationUri: String? = null,
     val mimeType: String? = null,
     val sizeBytes: Long,
