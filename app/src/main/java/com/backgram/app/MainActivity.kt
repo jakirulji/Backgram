@@ -73,6 +73,7 @@ private fun BackgramApp(manager: TdLibManager) {
     var email by remember { mutableStateOf("") }
     var firstName by remember { mutableStateOf("") }
     var lastName by remember { mutableStateOf("") }
+    var cloudFolderName by remember { mutableStateOf("") }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         Column(
@@ -210,6 +211,33 @@ private fun BackgramApp(manager: TdLibManager) {
                                     cloudManifest.error?.let {
                                         Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp, lineHeight = 18.sp)
                                     }
+                                    Text("VIRTUAL FOLDERS · ${cloudManifest.folders.size}", color = Mint,
+                                        fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    OutlinedTextField(
+                                        value = cloudFolderName,
+                                        onValueChange = { cloudFolderName = it },
+                                        label = { Text("New folder name") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                        enabled = !cloudManifest.isWorking && cloudManifest.revision != null
+                                    )
+                                    Button(
+                                        onClick = {
+                                            manager.createCloudFolder(cloudFolderName)
+                                            cloudFolderName = ""
+                                        },
+                                        enabled = !cloudManifest.isWorking && cloudManifest.revision != null && cloudFolderName.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Create cloud folder") }
+                                    if (cloudManifest.folders.isEmpty()) {
+                                        Text("No virtual folders yet.", color = Muted, fontSize = 12.sp)
+                                    } else {
+                                        cloudManifest.folders.forEach { folder ->
+                                            Text("▰  ${folder.name}", color = Color.White, fontSize = 14.sp)
+                                        }
+                                    }
+                                    Text("Journal events retained: ${cloudManifest.journalEntries}",
+                                        color = Muted, fontSize = 11.sp)
                                     Button(
                                         onClick = { manager.restoreOrInitializeCloudManifest() },
                                         enabled = !cloudManifest.isWorking,
