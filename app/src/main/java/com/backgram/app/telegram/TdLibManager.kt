@@ -17,6 +17,12 @@ import com.backgram.app.manifest.SnapshotRecoveryCoordinator
 import com.backgram.app.manifest.TdLibSnapshotStore
 import com.backgram.app.transfer.LocalFileStager
 import com.backgram.app.transfer.StagedLocalFile
+import com.backgram.app.transfer.TransferSession
+import com.backgram.app.transfer.TransferSessionStore
+import com.backgram.app.transfer.TransferDirection
+import com.backgram.app.transfer.TransferStatus
+import com.backgram.app.transfer.TransferChunkSession
+import com.backgram.app.transfer.TransferChunkStatus
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -75,6 +81,7 @@ data class CloudGroupUiState(
 
 class TdLibManager(context: Context) {
     private val app = context.applicationContext
+    private val transferSessionStore = TransferSessionStore(File(app.filesDir, "backgram-transfer-sessions"))
     private val mutableState = MutableStateFlow(TelegramAuthUiState())
     val state: StateFlow<TelegramAuthUiState> = mutableState.asStateFlow()
     private val cloudPreferences = app.getSharedPreferences("backgram_cloud", Context.MODE_PRIVATE)
@@ -88,6 +95,25 @@ class TdLibManager(context: Context) {
     @Volatile private var client: Client? = null
     @Volatile private var started = false
     @Volatile private var cloudDiscoveryStarted = false
+
+    init {
+        restoreInterruptedUpload()
+    }
+
+    private fun restoreInterruptedUpload() {
+        val session = runCatching { transferSessionStore.all() }.getOrNull()
+            ?.firstOrNull { it.direction == TransferDirection.UPLOAD && !it.isFinished && File(it.localPath).isFile }
+            ?: return
+        mutableLocalFileState.value = LocalFileUiState(stagedFile = StagedLocalFile(
+            id = session.logicalFileId,
+            originalUri = session.originalUri.orEmpty(),
+            displayName = session.displayName,
+            mimeType = session.mimeType,
+            sizeBytes = session.sizeBytes,
+            sha256 = session.fileSha256,
+            localPath = session.localPath,
+        ), error = "An interrupted upload was recovered. Retry to continue from verified chunks.")
+    }
 
     @Synchronized fun start() {
         if (started) return
@@ -248,7 +274,7 @@ class TdLibManager(context: Context) {
             try {
                 val staged = LocalFileStager(
                     app.contentResolver,
-                    File(app.cacheDir, "backgram-staging")
+                    File(app.filesDir, "backgram-staging")
                 ).stage(uri)
                 mutableLocalFileState.value = LocalFileUiState(
                     stagedFile = staged
@@ -285,33 +311,71 @@ class TdLibManager(context: Context) {
             val actualHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             require(actualHash.equals(staged.sha256, true)) { "Staged file integrity check failed; upload cancelled." }
 
-            // Stay below Telegram's standard-account per-document ceiling with a safety margin.
             val policy = com.backgram.app.transfer.ChunkPolicy(
                 maxUploadBytes = 1_900_000_000L,
                 safetyMarginBytes = 100_000_000L
             )
             val descriptors = if (staged.sizeBytes == 0L) emptyList()
                 else com.backgram.app.transfer.ChunkPlanner.plan(staged.sizeBytes, policy)
+            val planned = if (descriptors.isEmpty()) {
+                listOf(TransferChunkSession(index = 0, offsetBytes = 0L, sizeBytes = 0L))
+            } else descriptors.map {
+                TransferChunkSession(it.index.toInt(), it.offsetBytes, it.sizeBytes)
+            }
+            var session = transferSessionStore.get(staged.id) ?: transferSessionStore.save(TransferSession(
+                id = staged.id,
+                direction = TransferDirection.UPLOAD,
+                logicalFileId = staged.id,
+                displayName = staged.displayName,
+                localPath = staged.localPath,
+                originalUri = staged.originalUri,
+                mimeType = staged.mimeType,
+                sizeBytes = staged.sizeBytes,
+                fileSha256 = staged.sha256,
+                chunks = planned,
+                createdAtEpochMs = System.currentTimeMillis()
+            ))
+            require(session.direction == TransferDirection.UPLOAD &&
+                session.logicalFileId == staged.id &&
+                session.sizeBytes == staged.sizeBytes &&
+                session.fileSha256.equals(staged.sha256, true) &&
+                session.localPath == staged.localPath &&
+                session.chunks.map { Triple(it.index, it.offsetBytes, it.sizeBytes) } ==
+                    planned.map { Triple(it.index, it.offsetBytes, it.sizeBytes) }) {
+                "A saved transfer session does not match this staged file."
+            }
+            require(session.status != TransferStatus.CANCELLED) { "This transfer was cancelled. Stage the file again to start a new upload." }
+            session = transferSessionStore.save(session.copy(status = TransferStatus.RUNNING, lastError = null))
+
             val uploadedChunks = mutableListOf<CloudChunk>()
             val temporaryParts = mutableListOf<File>()
             try {
-                if (descriptors.isEmpty()) {
-                    val part = File.createTempFile("backgram-empty-", ".part", app.cacheDir)
+                planned.forEach { plan ->
+                    val saved = session.chunks[plan.index]
+                    if (saved.status == TransferChunkStatus.COMPLETED) {
+                        val messageId = saved.telegramMessageId
+                            ?: throw IllegalStateException("Saved chunk ${plan.index} is missing its Telegram message id.")
+                        val remoteId = saved.telegramFileId
+                            ?: throw IllegalStateException("Saved chunk ${plan.index} is missing its Telegram file id.")
+                        val hash = saved.sha256
+                            ?: throw IllegalStateException("Saved chunk ${plan.index} is missing its integrity hash.")
+                        uploadedChunks += CloudChunk(
+                            plan.index, plan.offsetBytes, plan.sizeBytes, hash, messageId, remoteId
+                        )
+                        return@forEach
+                    }
+
+                    val part = File.createTempFile("backgram-chunk-", ".part", app.cacheDir)
                     temporaryParts += part
-                    val uploaded = uploadDocumentPart(active, chatId, part, staged.id, 0, staged.sha256)
-                    uploadedChunks += CloudChunk(0, 0L, 0L, staged.sha256, uploaded.first, uploaded.second)
-                } else {
-                    descriptors.forEach { descriptor ->
-                        val part = File.createTempFile("backgram-chunk-", ".part", app.cacheDir)
-                        temporaryParts += part
+                    if (plan.sizeBytes > 0L) {
                         java.io.RandomAccessFile(source, "r").use { input ->
                             java.io.FileOutputStream(part).use { output ->
-                                input.seek(descriptor.offsetBytes)
+                                input.seek(plan.offsetBytes)
                                 val buffer = ByteArray(64 * 1024)
-                                var remaining = descriptor.sizeBytes
+                                var remaining = plan.sizeBytes
                                 while (remaining > 0L) {
                                     val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                    require(count > 0) { "Staged file ended while preparing chunk ${descriptor.index}." }
+                                    require(count > 0) { "Staged file ended while preparing chunk ${plan.index}." }
                                     output.write(buffer, 0, count)
                                     remaining -= count.toLong()
                                 }
@@ -319,47 +383,62 @@ class TdLibManager(context: Context) {
                                 output.fd.sync()
                             }
                         }
-                        val chunkHash = MessageDigest.getInstance("SHA-256")
-                        part.inputStream().buffered(64 * 1024).use { input ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) { val n = input.read(buffer); if (n < 0) break; chunkHash.update(buffer, 0, n) }
-                        }
-                        val hash = chunkHash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                        val uploaded = uploadDocumentPart(
-                            active, chatId, part, staged.id, descriptor.index.toInt(), hash
-                        )
-                        uploadedChunks += CloudChunk(
-                            descriptor.index.toInt(), descriptor.offsetBytes, descriptor.sizeBytes,
-                            hash, uploaded.first, uploaded.second
-                        )
                     }
+                    val chunkDigest = MessageDigest.getInstance("SHA-256")
+                    part.inputStream().buffered(64 * 1024).use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) { val n = input.read(buffer); if (n < 0) break; chunkDigest.update(buffer, 0, n) }
+                    }
+                    val hash = chunkDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    val uploaded = uploadDocumentPart(active, chatId, part, staged.id, plan.index, hash)
+                    uploadedChunks += CloudChunk(
+                        plan.index, plan.offsetBytes, plan.sizeBytes, hash, uploaded.first, uploaded.second
+                    )
+                    val updatedChunks = session.chunks.toMutableList()
+                    updatedChunks[plan.index] = saved.copy(
+                        sha256 = hash,
+                        status = TransferChunkStatus.COMPLETED,
+                        telegramMessageId = uploaded.first,
+                        telegramFileId = uploaded.second
+                    )
+                    session = transferSessionStore.save(session.copy(chunks = updatedChunks))
                 }
 
                 val now = System.currentTimeMillis()
                 val cloudFile = CloudFile(
                     id = staged.id, parentFolderId = null, name = staged.displayName,
                     mimeType = staged.mimeType, sizeBytes = staged.sizeBytes, sha256 = staged.sha256,
-                    modifiedAtEpochMillis = now, chunks = uploadedChunks
+                    modifiedAtEpochMillis = now, chunks = uploadedChunks.sortedBy { it.index }
                 )
                 val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
                 val base = snapshots.recover().snapshot?.manifest
                     ?: throw IllegalStateException("Initialize or restore the cloud catalogue first.")
                 val journal = TdLibManifestJournalStore(active, chatId)
                 val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
-                require(current.files.none { it.id == cloudFile.id }) { "This file is already registered in the cloud catalogue." }
-                val entry = ManifestJournalEntry(
-                    entryId = UUID.randomUUID().toString(), baseRevision = current.revision,
-                    revision = current.revision + 1L, createdAtEpochMillis = now,
-                    operation = JournalOperationType.UPSERT_FILE, targetId = cloudFile.id, file = cloudFile
-                )
-                journal.append(entry)
+                val existing = current.files.firstOrNull { it.id == cloudFile.id }
+                if (existing == null) {
+                    val entry = ManifestJournalEntry(
+                        entryId = UUID.randomUUID().toString(), baseRevision = current.revision,
+                        revision = current.revision + 1L, createdAtEpochMillis = now,
+                        operation = JournalOperationType.UPSERT_FILE, targetId = cloudFile.id, file = cloudFile
+                    )
+                    journal.append(entry)
+                } else {
+                    require(existing.sha256.equals(cloudFile.sha256, true) && existing.sizeBytes == cloudFile.sizeBytes) {
+                        "A different cloud file already uses this transfer id."
+                    }
+                }
                 val events = journal.readAll()
                 val updated = ManifestJournalReplayer.replay(base, events).manifest
+                transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
                 CloudManifestUiState(
                     revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
                     files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
                     message = "Uploaded and verified “" + staged.displayName + "” in " + uploadedChunks.size + " Telegram chunk(s)."
                 )
+            } catch (t: Throwable) {
+                transferSessionStore.save(session.copy(status = TransferStatus.FAILED, lastError = t.message ?: "Upload interrupted."))
+                throw t
             } finally {
                 temporaryParts.forEach { it.delete() }
             }
