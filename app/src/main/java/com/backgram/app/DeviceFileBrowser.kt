@@ -63,6 +63,8 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var confirmDelete by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var moveDestination by remember { mutableStateOf("") }
+    var showCopyDialog by remember { mutableStateOf(false) }
+    var copyDestination by remember { mutableStateOf("") }
     var trashEntries by remember { mutableStateOf<List<TrashEntry>>(emptyList()) }
     var confirmEmptyTrash by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -225,6 +227,10 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                             fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
+                            copyDestination = currentDirectory.canonicalPath
+                            showCopyDialog = true
+                        }) { Text("Copy") }
+                        TextButton(onClick = {
                             moveDestination = currentDirectory.canonicalPath
                             showMoveDialog = true
                         }) { Text("Move") }
@@ -332,6 +338,61 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
             }
         }
     }
+    if (showCopyDialog) {
+        AlertDialog(
+            onDismissRequest = { showCopyDialog = false },
+            title = { Text("Copy selected items") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Copy files and folders into an existing destination inside shared storage. Existing items will never be overwritten.")
+                    OutlinedTextField(
+                        value = copyDestination,
+                        onValueChange = { copyDestination = it },
+                        label = { Text("Destination folder path") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val targets = entries.filter { it.absolutePath in selectedPaths }
+                    val destinationPath = copyDestination.trim()
+                    showCopyDialog = false
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val destination = File(destinationPath).canonicalFile
+                                require(destination.isDirectory) { "Destination folder does not exist." }
+                                val rootPath = root.canonicalPath
+                                require(destination.path == rootPath || destination.path.startsWith(rootPath + File.separator)) {
+                                    "Destination must be inside shared storage."
+                                }
+                                targets.forEach { source ->
+                                    require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                    val sourcePath = source.canonicalFile
+                                    require(sourcePath.parentFile == currentDirectory.canonicalFile) { "Selected item is outside the current folder." }
+                                    require(sourcePath != destination && !destination.path.startsWith(sourcePath.path + File.separator)) {
+                                        "A folder cannot be copied into itself or one of its descendants."
+                                    }
+                                    val target = File(destination, source.name)
+                                    require(!target.exists()) { "Destination already contains: ${source.name}" }
+                                    copyEntrySafely(source, target, root)
+                                }
+                                targets.size
+                            }
+                        }
+                        result.onSuccess { count ->
+                            operationMessage = "$count item(s) copied."
+                            selectedPaths = emptySet()
+                            refreshToken++
+                        }.onFailure { operationMessage = it.message ?: "Copy failed. Incomplete temporary copies were cleaned up where possible." }
+                    }
+                }) { Text("Copy here") }
+            },
+            dismissButton = { TextButton(onClick = { showCopyDialog = false }) { Text("Cancel") } }
+        )
+    }
+
     if (showMoveDialog) {
         AlertDialog(
             onDismissRequest = { showMoveDialog = false },
@@ -532,4 +593,80 @@ private fun formatBytes(bytes: Long): String {
         unit++
     } while (value >= 1024.0 && unit < units.lastIndex)
     return String.format(Locale.ROOT, "%.1f %s", value, units[unit])
+}
+
+
+/**
+ * Copies one file or directory without loading file contents into memory.
+ * A hidden sibling is used as a staging target and is renamed into place only
+ * after the complete copy succeeds. Symbolic-link/path escapes are rejected.
+ */
+private fun copyEntrySafely(source: File, destination: File, sharedRoot: File) {
+    val rootPath = sharedRoot.canonicalPath
+    val sourcePath = source.canonicalFile
+    require(sourcePath.path == rootPath || sourcePath.path.startsWith(rootPath + File.separator)) {
+        "Source is outside shared storage."
+    }
+    require(source.canonicalFile.parentFile == source.parentFile?.canonicalFile) {
+        "Symbolic links are not copied."
+    }
+    require(!destination.exists()) { "Destination already exists: ${destination.name}" }
+    val staging = File(destination.parentFile, ".backgram-copy-${UUID.randomUUID()}")
+    try {
+        if (source.isFile) {
+            source.inputStream().buffered(64 * 1024).use { input ->
+                java.io.FileOutputStream(staging).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                    output.flush()
+                    output.fd.sync()
+                }
+            }
+        } else {
+            require(source.isDirectory) { "Unsupported filesystem item." }
+            check(staging.mkdir()) { "Could not create temporary copy folder." }
+            val pending = ArrayDeque<Pair<File, File>>()
+            pending.add(source to staging)
+            while (pending.isNotEmpty()) {
+                val (from, to) = pending.removeLast()
+                val fromCanonical = from.canonicalFile
+                require(fromCanonical.path == rootPath || fromCanonical.path.startsWith(rootPath + File.separator)) {
+                    "Folder contains a path outside shared storage."
+                }
+                val children = from.listFiles() ?: throw SecurityException("Could not read folder: ${from.name}")
+                children.forEach { child ->
+                    val canonical = child.canonicalFile
+                    require(canonical.parentFile == fromCanonical) { "Symbolic links are not copied: ${child.name}" }
+                    val target = File(to, child.name)
+                    if (child.isDirectory) {
+                        check(target.mkdir()) { "Could not create folder: ${child.name}" }
+                        pending.add(child to target)
+                    } else if (child.isFile) {
+                        child.inputStream().buffered(64 * 1024).use { input ->
+                            java.io.FileOutputStream(target).use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                }
+                                output.flush()
+                                output.fd.sync()
+                            }
+                        }
+                    } else {
+                        throw IllegalArgumentException("Unsupported item: ${child.name}")
+                    }
+                }
+            }
+        }
+        check(staging.renameTo(destination)) { "Could not publish completed copy." }
+    } catch (failure: Throwable) {
+        staging.deleteRecursively()
+        throw failure
+    }
 }
