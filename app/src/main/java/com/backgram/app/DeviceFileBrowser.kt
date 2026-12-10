@@ -527,7 +527,10 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                                     val original = File(entry.originalPath)
                                     val hidden = File(entry.trashPath)
                                     if (hidden.exists() && !original.exists()) hidden.renameTo(original)
-                                    runCatching { trashStore.remove(entry.id) }
+                                    // Keep the durable record if rollback could not restore the item.
+                                    if (!hidden.exists() || original.exists()) {
+                                        runCatching { trashStore.remove(entry.id) }
+                                    }
                                 }
                             }
                         }
