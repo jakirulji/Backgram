@@ -136,3 +136,14 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - Added folder and journal-event status to the cloud catalogue UI.
 
 **Still incomplete and unverified:** no Gradle compilation has been run; no Telegram journal or folder operation has been exercised on a device; there is no distributed transaction/lease for simultaneous writes from multiple devices; actual SAF file browsing, upload/download, resumable transfers, two-way sync, conflict resolution, encryption of user file contents, and second-device end-to-end restore remain unfinished. Do not use this build as the sole copy of important files.
+
+
+## Android SAF file-staging milestone (2026-12-11)
+
+- [x] Added Android Storage Access Framework document picker using the system document provider.
+- [x] Added bounded-memory, 64 KiB-buffer staging from the selected URI into app-private cache.
+- [x] Calculate SHA-256 during the same copy pass and retain original display name/MIME type/size.
+- [x] Keep the original source file untouched; staging failures clean up partial temporary files.
+- [x] Expose staged-file details and clear-staged-copy action in the cloud catalogue UI.
+
+**Current boundary:** this is local preparation only. The staged file has not been sent to Telegram, no CloudFile journal event is written, and no cloud download/reconstruction exists yet. Staged copies are temporary cache data and can be removed by Android under storage pressure. Next: TDLib document upload, persist Telegram message/file references only after upload confirmation, then download and verify. Chunked transfer must use a verified Telegram Free limit rather than a guessed constant.
