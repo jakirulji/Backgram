@@ -1,6 +1,6 @@
 # Backgram implementation status
 
-Last updated: 2026-12-09
+Last updated: 2026-12-11
 
 APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do not create artifacts. Do not dispatch a build unless the user explicitly asks for an APK.
 
@@ -194,4 +194,16 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - [x] Added confirmation-based reversible delete: selected items are renamed to hidden Backgram trash entries in their original folders; the browser hides those entries and exposes Undo. This is not permanent deletion.
 - [x] File operations avoid deleting the original during ordinary copy and do not overwrite existing destinations.
 
-**Limitations and validation:** rename currently applies to files only. Move uses same-filesystem rename semantics and may fail safely on unsupported filesystem boundaries; batch rollback is best-effort. Undo is in-memory for the current screen session, not a durable trash/recovery system; permanently emptying trash and expiry policy are not implemented. Directory copy, external SD-card roots, Android protected app-data folders, SAF fallback for restricted locations, and device-level validation remain outstanding. No APK was generated.
+**Limitations and validation:** Move uses same-filesystem rename semantics and may fail safely on unsupported filesystem boundaries; batch rollback is best-effort. Trash records are persisted in app-private SharedPreferences before the filesystem rename and reconciled on startup, allowing restore after app restart. Restore-all and explicitly confirmed permanent emptying are available; there is no automatic expiry policy or per-item restore yet. Bulk file/folder copy uses bounded-memory streaming, hidden staging paths, no-overwrite publication, and rejects symbolic links/path escapes; interrupted copies may leave hidden staging entries that require future cleanup. External SD-card roots, Android protected app-data folders, SAF fallback for restricted locations, progress/cancellation for long copies, and device-level validation remain outstanding. No APK was generated.
+
+## Durable trash, bulk copy, and folder rename update (2026-12-11)
+
+- [x] Added an app-private durable trash index with a pre-rename recovery record and startup reconciliation.
+- [x] Restoring trashed items remains available after process/app restart; conflicting original names are never overwritten.
+- [x] Added explicit permanent Empty Trash confirmation; no automatic expiry or silent purge is performed.
+- [x] Added bulk copy for selected files and folders to an existing shared-storage destination.
+- [x] Copies stream with a fixed 64 KiB buffer, stage under a hidden sibling name, sync file output, and publish by final rename only after success.
+- [x] Rejects copy path escapes, symbolic links, copying a folder into itself/descendants, and destination overwrites.
+- [x] Added folder rename using the same path/name validation and no-overwrite behavior as file rename.
+
+**Remaining caveats:** Trash is indexed in app-private SharedPreferences, not a database; it is durable across ordinary app restarts but not designed for external edits to hidden trash paths. Restore is currently Restore All rather than individual restore. Permanent deletion is recursive and irreversible after explicit confirmation. Large copies have no progress/cancel UI; a force-stop during copy can leave hidden .backgram-copy-* staging data. No physical-device testing or APK build has been performed.
