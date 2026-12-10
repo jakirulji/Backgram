@@ -43,7 +43,7 @@ private val BrowserMint = Color(0xFF8CE0B5)
 private val BrowserMuted = Color(0xFFA6B5AE)
 
 @Composable
-internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> Unit) {
+internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> Unit, onOpenFile: (File) -> Unit) {
     var currentDirectory by remember { mutableStateOf(Environment.getExternalStorageDirectory()) }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -157,6 +157,34 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                             else visibleEntries.map { it.absolutePath }.toSet()
                     }, enabled = visibleEntries.isNotEmpty()) {
                         Text(if (selectedPaths.size == visibleEntries.size && visibleEntries.isNotEmpty()) "Clear" else "Select all")
+                    }
+                }
+                if (selectedPaths.size == 1) {
+                    val selectedFile = entries.firstOrNull { it.absolutePath in selectedPaths }
+                    if (selectedFile != null && selectedFile.isFile) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onOpenFile(selectedFile) }) { Text("Open") }
+                            TextButton(onClick = {
+                                val source = selectedFile
+                                val base = source.nameWithoutExtension
+                                val ext = source.extension
+                                var suffix = 1
+                                var destination = File(source.parentFile, base + "_copy" + if (ext.isBlank()) "" else "." + ext)
+                                while (destination.exists()) {
+                                    suffix++
+                                    destination = File(source.parentFile, base + "_copy_" + suffix + if (ext.isBlank()) "" else "." + ext)
+                                }
+                                val copied = runCatching {
+                                    require(source.exists() && source.isFile) { "The selected file is unavailable." }
+                                    source.copyTo(destination, overwrite = false)
+                                }
+                                copied.onSuccess {
+                                    operationMessage = "Copied as " + destination.name
+                                    selectedPaths = emptySet()
+                                    refreshToken++
+                                }.onFailure { operationMessage = it.message ?: "Copy failed." }
+                            }) { Text("Copy") }
+                        }
                     }
                 }
                 if (selectedPaths.isNotEmpty()) {
