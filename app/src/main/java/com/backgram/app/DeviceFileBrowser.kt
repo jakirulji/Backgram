@@ -127,7 +127,7 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     Button(onClick = {
                         val name = newFolderName.trim()
                         val valid = name.isNotEmpty() && name != "." && name != ".." &&
-                            !name.contains('/') && !name.contains('\\\\') &&
+                            !name.contains('/') && !name.contains('\\') &&
                             name.none { it.code < 32 } && name.length <= 255
                         if (!valid) {
                             operationMessage = "Enter a valid folder name (1–255 characters)."
