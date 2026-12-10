@@ -68,6 +68,8 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var renameValue by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     var showTrashManager by remember { mutableStateOf(false) }
+    var showRetentionDialog by remember { mutableStateOf(false) }
+    var trashRetentionDays by remember { mutableStateOf(0) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var moveDestination by remember { mutableStateOf("") }
     var showCopyDialog by remember { mutableStateOf(false) }
@@ -84,7 +86,12 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
 
     LaunchedEffect(trashStore) {
         val recovered = withContext(Dispatchers.IO) {
-            runCatching { trashStore.recover(Environment.getExternalStorageDirectory().canonicalFile) }
+            runCatching {
+                val safeRoot = Environment.getExternalStorageDirectory().canonicalFile
+                trashRetentionDays = trashStore.retentionDays()
+                trashStore.purgeExpired(safeRoot)
+                trashStore.recover(safeRoot)
+            }
         }
         recovered.onSuccess { trashEntries = it }
             .onFailure { operationMessage = it.message ?: "Could not load Backgram Trash." }
@@ -262,6 +269,7 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     Text("Backgram Trash • ${trashEntries.size} item(s)", color = BrowserMint, fontSize = 11.sp)
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showTrashManager = true }) { Text("Manage") }
+                    TextButton(onClick = { showRetentionDialog = true }) { Text("Retention") }
                     TextButton(onClick = { confirmEmptyTrash = true }, enabled = trashEntries.isNotEmpty()) { Text("Empty") }
                 }
                 operationMessage?.let { message ->
@@ -551,6 +559,47 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                 }
             },
             confirmButton = { TextButton(onClick = { confirmDelete = false }) { Text("Close") } }
+        )
+    }
+
+    if (showRetentionDialog) {
+        AlertDialog(
+            onDismissRequest = { showRetentionDialog = false },
+            title = { Text("Trash retention") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose how long deleted items stay in Backgram Trash. Expired items are permanently deleted automatically when Backgram next opens.",
+                        color = BrowserMuted, fontSize = 12.sp)
+                    listOf(0, 30, 60, 90).forEach { days ->
+                        TextButton(
+                            onClick = {
+                                showRetentionDialog = false
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            trashStore.setRetentionDays(days)
+                                            val rootFolder = Environment.getExternalStorageDirectory().canonicalFile
+                                            trashStore.purgeExpired(rootFolder)
+                                            trashStore.recover(rootFolder)
+                                        }
+                                    }
+                                    result.onSuccess {
+                                        trashRetentionDays = days
+                                        trashEntries = it
+                                        operationMessage = if (days == 0) "Trash items will be kept until manually emptied."
+                                            else "Retention set to $days days. Already-expired items were permanently removed."
+                                    }.onFailure { operationMessage = it.message ?: "Could not update Trash retention." }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text((if (days == 0) "Never automatically delete" else "$days days") +
+                                if (trashRetentionDays == days) "  ✓" else "")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showRetentionDialog = false }) { Text("Done") } }
         )
     }
 
