@@ -220,7 +220,7 @@ class TdLibManager(context: Context) {
     /** Creates a top-level virtual folder using an immutable Telegram journal event. */
     fun createCloudFolder(rawName: String) {
         val name = rawName.trim()
-        if (name.isBlank() || name == "." || name == ".." || name.contains("/") || name.contains("\\\\") || name.length > 255) {
+        if (name.isBlank() || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.length > 255) {
             mutableManifestState.value = mutableManifestState.value.copy(error = "Enter a valid folder name (1–255 characters, without path separators).")
             return
         }
