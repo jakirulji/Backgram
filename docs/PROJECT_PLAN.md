@@ -773,3 +773,18 @@ This is not yet cloud upload. No Telegram message is created and no cloud manife
 ## 25. Full shared-storage access groundwork (2026-12-11)
 
 Backgram's manifest now declares Android `MANAGE_EXTERNAL_STORAGE` plus legacy external-storage permissions for older releases. The UI provides an explicit user-triggered system Settings route for Android 11+ All files access and checks the grant on return. This is permission groundwork, not a completed file manager: directory browsing, copy/move/rename/delete, search, and media categorization still need implementation. Protected app-data locations remain restricted by Android. Google Play approval for broad storage access is policy-controlled.
+
+
+## 26. Read-only device file browser milestone (2026-12-11)
+
+The first actual local browser is now integrated into the app:
+
+- Starts at primary shared storage and lists only the current directory's immediate children.
+- Navigates into folders, returns to the parent, jumps to storage root, and refreshes.
+- Filters the current directory by filename and displays basic file size/type information.
+- Sorts directories before files and names alphabetically.
+- Performs directory enumeration off the main thread and avoids recursive full-storage scans.
+- Filters canonical-path escapes so symbolic-link entries cannot be used to browse outside the current directory.
+- Uses All files access on Android 11+ and requests legacy external-storage permissions on older supported Android releases; API 29 scoped-storage restrictions still apply.
+
+This is deliberately read-only. Next file-manager layers are safe file opening, multi-select, create folder, rename, copy/move, delete with confirmations/undo, sort options, media/category views, and external storage/SAF handling. Protected Android app-data folders are not accessible through this permission. The browser has not yet been device-tested.
