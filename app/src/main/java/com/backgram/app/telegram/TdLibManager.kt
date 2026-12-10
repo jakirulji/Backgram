@@ -288,7 +288,10 @@ class TdLibManager(context: Context) {
     }
 
     fun clearStagedFile() {
-        mutableLocalFileState.value.stagedFile?.let { File(it.localPath).delete() }
+        mutableLocalFileState.value.stagedFile?.let { staged ->
+            val resumable = transferSessionStore.get(staged.id)?.let { !it.isFinished } == true
+            if (!resumable) File(staged.localPath).delete()
+        }
         mutableLocalFileState.value = LocalFileUiState()
     }
 
