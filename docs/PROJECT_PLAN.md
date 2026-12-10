@@ -747,3 +747,17 @@ The first Telegram-backed catalogue snapshot path has been added:
 - The app now provides an explicit action to restore the cloud catalogue or initialize an empty revision-1 catalogue.
 
 This is an initial implementation, not a verified release feature. It still needs a Gradle compile, real-group publish/read-back testing, and second-device restore testing. The journal is not yet persisted to Telegram, and no file content upload/download exists. Message history pagination and flood-wait behavior also need device validation before relying on this store for valuable data.
+
+
+## 23. Telegram journal and virtual-folder integration update (2026-12-11)
+
+The source now includes a Telegram-backed append-only journal adapter and a first end-to-end catalogue mutation path:
+
+- Committed journal events are read and replayed over the newest valid snapshot during catalogue restore.
+- The app can create top-level virtual folders. Each folder is represented by an immutable UPSERT_FOLDER event, published to Telegram and read back before the UI reports success.
+- At 100 active events, the app checkpoints the replayed catalogue into a new snapshot, verifies snapshot recovery, then writes a compaction watermark. Old Telegram messages are retained.
+- Multi-event compaction now rewrites the checkpoint parent to the previous committed snapshot revision; a regression test covers a two-event checkpoint lineage.
+
+This remains source-level work only. It has not been Gradle-compiled or device-tested. Telegram does not offer an atomic compare-and-swap primitive for this message protocol, so simultaneous writes from multiple devices can race on a revision. Do not enable concurrent multi-device writes or rely on the cloud as the only copy of important data.
+
+**Remaining critical milestones:** (1) compile and execute unit tests; (2) test group permissions and journal/snapshot operations on the user's Telegram account; (3) design safe multi-device write coordination or explicit single-writer mode; (4) implement SAF file selection and Telegram media upload/download with bounded-memory chunking, resumable checkpoints, and checksum verification; (5) integrate file records into journal events; (6) test restore on a fresh install/second device; (7) implement encryption and recovery-key UX; (8) complete conflict resolution, retention/deletion, and release validation.
