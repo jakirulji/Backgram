@@ -7,9 +7,12 @@ import org.junit.Test
 class LocalManifestStorageTest {
     private val emptySha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     private fun initial() = CloudManifest(
-        1L, null, 100L,
-        listOf(CloudFolder("root", null, "Root", 1L, 2L)),
-        emptyList(),
+        schemaVersion = CloudManifest.CURRENT_SCHEMA_VERSION,
+        revision = 1L,
+        parentRevision = null,
+        createdAtEpochMillis = 100L,
+        folders = listOf(CloudFolder("root", null, "Root", 1L, 2L)),
+        files = emptyList(),
     )
 
     @Test fun initializesReplaysAndCompactsDurably() {
