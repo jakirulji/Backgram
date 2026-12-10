@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,7 +37,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -67,6 +73,10 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var copyDestination by remember { mutableStateOf("") }
     var trashEntries by remember { mutableStateOf<List<TrashEntry>>(emptyList()) }
     var confirmEmptyTrash by remember { mutableStateOf(false) }
+    var copyInProgress by remember { mutableStateOf(false) }
+    var copyProgressBytes by remember { mutableStateOf(0L) }
+    var copyTotalBytes by remember { mutableStateOf(0L) }
+    var copyJob by remember { mutableStateOf<Job?>(null) }
     val context = LocalContext.current
     val trashStore = remember(context) { DurableTrashStore(context) }
     val scope = rememberCoroutineScope()
@@ -283,6 +293,12 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                 operationMessage?.let { message ->
                     Text(message, color = BrowserMuted, fontSize = 11.sp)
                 }
+                if (copyInProgress) {
+                    val fraction = if (copyTotalBytes > 0L) (copyProgressBytes.toFloat() / copyTotalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                    Text("Copying… " + formatBytes(copyProgressBytes) + " / " + formatBytes(copyTotalBytes), color = BrowserMint, fontSize = 11.sp)
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(), color = BrowserMint)
+                    TextButton(onClick = { copyJob?.cancel() }) { Text("Cancel copy") }
+                }
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -358,33 +374,42 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                 val targets = entries.filter { it.absolutePath in selectedPaths }
                 showCopyDialog = false
                 scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching {
+                    if (copyInProgress) return@launch
+                    copyInProgress = true
+                    copyProgressBytes = 0L
+                    copyTotalBytes = 0L
+                    val thisJob = currentCoroutineContext()[Job]
+                    copyJob = thisJob
+                    try {
+                        copyTotalBytes = withContext(Dispatchers.IO) { targets.sumOf { measureCopyBytes(it, root) } }
+                        withContext(Dispatchers.IO) {
                             val safeDestination = destination.canonicalFile
                             require(safeDestination.isDirectory) { "Destination folder does not exist." }
                             val rootPath = root.canonicalPath
-                            require(safeDestination.path == rootPath || safeDestination.path.startsWith(rootPath + File.separator)) {
-                                "Destination must be inside shared storage."
-                            }
+                            require(safeDestination.path == rootPath || safeDestination.path.startsWith(rootPath + File.separator)) { "Destination must be inside shared storage." }
                             targets.forEach { source ->
-                                require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                ensureActive()
+                                require(source.exists()) { "Item no longer exists: " + source.name }
                                 val sourcePath = source.canonicalFile
                                 require(sourcePath.parentFile == currentDirectory.canonicalFile) { "Selected item is outside the current folder." }
-                                require(sourcePath != safeDestination && !safeDestination.path.startsWith(sourcePath.path + File.separator)) {
-                                    "A folder cannot be copied into itself or one of its descendants."
-                                }
+                                require(sourcePath != safeDestination && !safeDestination.path.startsWith(sourcePath.path + File.separator)) { "A folder cannot be copied into itself or one of its descendants." }
                                 val target = File(safeDestination, source.name)
-                                require(!target.exists()) { "Destination already contains: ${source.name}" }
-                                copyEntrySafely(source, target, root)
+                                require(!target.exists()) { "Destination already contains: " + source.name }
+                                copyEntrySafely(source, target, root, { copied -> copyProgressBytes += copied }, { thisJob?.isActive != true })
                             }
-                            targets.size
                         }
-                    }
-                    result.onSuccess { count ->
-                        operationMessage = "$count item(s) copied."
+                        operationMessage = targets.size.toString() + " item(s) copied."
                         selectedPaths = emptySet()
                         refreshToken++
-                    }.onFailure { operationMessage = it.message ?: "Copy failed. Incomplete temporary copies were cleaned up where possible." }
+                    } catch (cancelled: CancellationException) {
+                        operationMessage = "Copy cancelled. Incomplete temporary data was removed."
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        operationMessage = failure.message ?: "Copy failed. Incomplete temporary copies were cleaned up where possible."
+                    } finally {
+                        copyInProgress = false
+                        copyJob = null
+                    }
                 }
             }
         )
@@ -589,76 +614,84 @@ private fun formatBytes(bytes: Long): String {
  * A hidden sibling is used as a staging target and is renamed into place only
  * after the complete copy succeeds. Symbolic-link/path escapes are rejected.
  */
-private fun copyEntrySafely(source: File, destination: File, sharedRoot: File) {
+private fun measureCopyBytes(source: File, sharedRoot: File): Long {
+    val rootPath = sharedRoot.canonicalPath
+    val pending = ArrayDeque<File>()
+    pending.add(source)
+    var total = 0L
+    while (pending.isNotEmpty()) {
+        val item = pending.removeLast()
+        val canonical = item.canonicalFile
+        require(canonical.path == rootPath || canonical.path.startsWith(rootPath + File.separator)) { "Source is outside shared storage." }
+        require(canonical.parentFile == item.parentFile?.canonicalFile) { "Symbolic links are not copied: " + item.name }
+        if (item.isFile) total += item.length()
+        else if (item.isDirectory) {
+            val children = item.listFiles() ?: throw SecurityException("Could not read folder: " + item.name)
+            children.forEach { child ->
+                require(child.canonicalFile.parentFile == canonical) { "Symbolic links are not copied: " + child.name }
+                pending.add(child)
+            }
+        } else throw IllegalArgumentException("Unsupported filesystem item: " + item.name)
+    }
+    return total
+}
+
+private fun copyEntrySafely(source: File, destination: File, sharedRoot: File, onBytesCopied: (Long) -> Unit, isCancelled: () -> Boolean) {
     val rootPath = sharedRoot.canonicalPath
     val sourcePath = source.canonicalFile
-    require(sourcePath.path == rootPath || sourcePath.path.startsWith(rootPath + File.separator)) {
-        "Source is outside shared storage."
-    }
-    require(source.canonicalFile.parentFile == source.parentFile?.canonicalFile) {
-        "Symbolic links are not copied."
-    }
-    require(!destination.exists()) { "Destination already exists: ${destination.name}" }
-    val staging = File(destination.parentFile, ".backgram-copy-${UUID.randomUUID()}")
-    try {
-        if (source.isFile) {
-            source.inputStream().buffered(64 * 1024).use { input ->
-                java.io.FileOutputStream(staging).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                    }
-                    output.flush()
-                    output.fd.sync()
+    require(sourcePath.path == rootPath || sourcePath.path.startsWith(rootPath + File.separator)) { "Source is outside shared storage." }
+    require(source.canonicalFile.parentFile == source.parentFile?.canonicalFile) { "Symbolic links are not copied." }
+    require(!destination.exists()) { "Destination already exists: " + destination.name }
+    val staging = File(destination.parentFile, ".backgram-copy-" + UUID.randomUUID())
+    fun checkCancelled() { if (isCancelled()) throw CancellationException("Copy cancelled.") }
+    fun copyFile(from: File, to: File) {
+        from.inputStream().buffered(64 * 1024).use { input ->
+            java.io.FileOutputStream(to).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    checkCancelled()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    onBytesCopied(count.toLong())
                 }
+                output.flush()
+                output.fd.sync()
             }
-        } else {
+        }
+    }
+    try {
+        checkCancelled()
+        if (source.isFile) copyFile(source, staging)
+        else {
             require(source.isDirectory) { "Unsupported filesystem item." }
             check(staging.mkdir()) { "Could not create temporary copy folder." }
             val pending = ArrayDeque<Pair<File, File>>()
             pending.add(source to staging)
             while (pending.isNotEmpty()) {
+                checkCancelled()
                 val (from, to) = pending.removeLast()
                 val fromCanonical = from.canonicalFile
-                require(fromCanonical.path == rootPath || fromCanonical.path.startsWith(rootPath + File.separator)) {
-                    "Folder contains a path outside shared storage."
-                }
-                val children = from.listFiles() ?: throw SecurityException("Could not read folder: ${from.name}")
+                require(fromCanonical.path == rootPath || fromCanonical.path.startsWith(rootPath + File.separator)) { "Folder contains a path outside shared storage." }
+                val children = from.listFiles() ?: throw SecurityException("Could not read folder: " + from.name)
                 children.forEach { child ->
+                    checkCancelled()
                     val canonical = child.canonicalFile
-                    require(canonical.parentFile == fromCanonical) { "Symbolic links are not copied: ${child.name}" }
+                    require(canonical.parentFile == fromCanonical) { "Symbolic links are not copied: " + child.name }
                     val target = File(to, child.name)
-                    if (child.isDirectory) {
-                        check(target.mkdir()) { "Could not create folder: ${child.name}" }
-                        pending.add(child to target)
-                    } else if (child.isFile) {
-                        child.inputStream().buffered(64 * 1024).use { input ->
-                            java.io.FileOutputStream(target).use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                while (true) {
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    output.write(buffer, 0, count)
-                                }
-                                output.flush()
-                                output.fd.sync()
-                            }
-                        }
-                    } else {
-                        throw IllegalArgumentException("Unsupported item: ${child.name}")
-                    }
+                    if (child.isDirectory) { check(target.mkdir()) { "Could not create folder: " + child.name }; pending.add(child to target) }
+                    else if (child.isFile) copyFile(child, target)
+                    else throw IllegalArgumentException("Unsupported item: " + child.name)
                 }
             }
         }
+        checkCancelled()
         check(staging.renameTo(destination)) { "Could not publish completed copy." }
     } catch (failure: Throwable) {
         staging.deleteRecursively()
         throw failure
     }
 }
-
 @Composable
 private fun DestinationFolderPickerDialog(
     title: String,
