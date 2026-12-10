@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +63,19 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var confirmDelete by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var moveDestination by remember { mutableStateOf("") }
-    var undoBatch by remember { mutableStateOf<List<Pair<File, File>>>(emptyList()) }
+    var trashEntries by remember { mutableStateOf<List<TrashEntry>>(emptyList()) }
+    var confirmEmptyTrash by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val trashStore = remember(context) { DurableTrashStore(context) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(trashStore) {
+        val recovered = withContext(Dispatchers.IO) {
+            runCatching { trashStore.recover(Environment.getExternalStorageDirectory().canonicalFile) }
+        }
+        recovered.onSuccess { trashEntries = it }
+            .onFailure { operationMessage = it.message ?: "Could not load Backgram Trash." }
+    }
 
     LaunchedEffect(currentDirectory, hasAllFilesAccess, refreshToken) {
         if (!hasAllFilesAccess) {
@@ -220,28 +232,37 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                         TextButton(onClick = { selectedPaths = emptySet() }) { Text("Clear selection") }
                     }
                 }
-                if (undoBatch.isNotEmpty()) {
+                if (trashEntries.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Items moved to Backgram trash (undo available)", color = BrowserMuted, fontSize = 11.sp)
+                        Text("Backgram Trash • ${trashEntries.size} item(s)", color = BrowserMint, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { confirmEmptyTrash = true }) { Text("Empty") }
                         TextButton(onClick = {
-                            val batch = undoBatch
+                            val batch = trashEntries
                             scope.launch {
-                                val restored = withContext(Dispatchers.IO) {
-                                    batch.asReversed().map { (original, trashed) ->
+                                val results = withContext(Dispatchers.IO) {
+                                    batch.asReversed().map { entry ->
                                         runCatching {
+                                            val original = File(entry.originalPath)
+                                            val trashed = File(entry.trashPath)
                                             require(trashed.exists()) { "Trashed item is missing: ${trashed.name}" }
                                             require(!original.exists()) { "Original name is already in use: ${original.name}" }
+                                            require(trashed.canonicalFile.parentFile == original.parentFile.canonicalFile) { "Trash item location is invalid." }
                                             require(trashed.renameTo(original)) { "Could not restore ${original.name}" }
+                                            trashStore.remove(entry.id)
                                         }
                                     }
                                 }
-                                val failures = restored.count { it.isFailure }
-                                undoBatch = batch.filter { (_, trashed) -> trashed.exists() }
-                                operationMessage = if (failures == 0) "Delete undone." else "$failures item(s) could not be restored."
+                                val failed = results.count { it.isFailure }
+                                trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
+                                operationMessage = if (failed == 0) "Trash restored." else "$failed item(s) could not be restored."
                                 refreshToken++
                             }
-                        }) { Text("Undo") }
+                        }) { Text("Restore all") }
+                    }
+                    trashEntries.take(3).forEach { entry ->
+                        Text(File(entry.originalPath).name + " • " + formatBytes(File(entry.trashPath).let { if (it.isFile) it.length() else 0L }),
+                            color = BrowserMuted, fontSize = 10.sp)
                     }
                 }
                 operationMessage?.let { message ->
@@ -372,6 +393,38 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
         )
     }
 
+    if (confirmEmptyTrash) {
+        AlertDialog(
+            onDismissRequest = { confirmEmptyTrash = false },
+            title = { Text("Permanently delete Trash contents?") },
+            text = { Text("This permanently removes ${trashEntries.size} trashed item(s), including their folder contents. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmEmptyTrash = false
+                    val batch = trashEntries
+                    scope.launch {
+                        val results = withContext(Dispatchers.IO) {
+                            batch.map { entry ->
+                                runCatching {
+                                    val trashed = File(entry.trashPath).absoluteFile
+                                    require(trashed.name.startsWith(".backgram-trash-")) { "Invalid trash entry." }
+                                    require(trashed.exists()) { "Trash item is already missing." }
+                                    require(trashed.deleteRecursively()) { "Could not permanently delete ${trashed.name}." }
+                                    trashStore.remove(entry.id)
+                                }
+                            }
+                        }
+                        val failed = results.count { it.isFailure }
+                        trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
+                        operationMessage = if (failed == 0) "Trash permanently emptied." else "$failed item(s) could not be deleted."
+                        refreshToken++
+                    }
+                }) { Text("Permanently delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEmptyTrash = false }) { Text("Cancel") } }
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -383,26 +436,36 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     val targets = entries.filter { it.absolutePath in selectedPaths }
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
-                            val moved = mutableListOf<Pair<File, File>>()
+                            val moved = mutableListOf<TrashEntry>()
                             runCatching {
                                 targets.forEach { source ->
                                     require(source.exists()) { "Item no longer exists: ${source.name}" }
                                     require(source.canonicalFile.parentFile == currentDirectory.canonicalFile) { "Item is outside the current folder." }
                                     val hidden = File(source.parentFile, ".backgram-trash-" + UUID.randomUUID().toString() + "-" + source.name)
-                                    require(!hidden.exists() && source.renameTo(hidden)) { "Could not move ${source.name} to trash." }
-                                    moved += source to hidden
+                                    require(!hidden.exists()) { "Trash destination already exists." }
+                                    val record = trashStore.addPending(source, hidden)
+                                    try {
+                                        require(source.renameTo(hidden)) { "Could not move ${source.name} to trash." }
+                                        moved += record
+                                    } catch (failure: Throwable) {
+                                        trashStore.remove(record.id)
+                                        throw failure
+                                    }
                                 }
                                 moved.toList()
                             }.onFailure {
-                                moved.asReversed().forEach { (original, hidden) ->
+                                moved.asReversed().forEach { entry ->
+                                    val original = File(entry.originalPath)
+                                    val hidden = File(entry.trashPath)
                                     if (hidden.exists() && !original.exists()) hidden.renameTo(original)
+                                    runCatching { trashStore.remove(entry.id) }
                                 }
                             }
                         }
                         result.onSuccess { batch ->
-                            undoBatch = batch
+                            trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
                             selectedPaths = emptySet()
-                            operationMessage = "${batch.size} item(s) moved to trash. Use Undo to restore."
+                            operationMessage = "${batch.size} item(s) moved to durable trash. Restore remains available after restart."
                             refreshToken++
                         }.onFailure { operationMessage = it.message ?: "Delete failed; completed changes were rolled back where possible." }
                     }
