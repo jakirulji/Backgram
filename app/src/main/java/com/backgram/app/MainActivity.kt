@@ -147,6 +147,19 @@ private fun BackgramApp(manager: TdLibManager) {
                         )
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+                DeviceFileBrowser(
+                    hasAllFilesAccess = hasAllFilesAccess,
+                    onGrantAccess = {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            allFilesAccessSettings.launch(intent)
+                        }
+                    }
+                )
                 Spacer(Modifier.height(22.dp))
                 Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
