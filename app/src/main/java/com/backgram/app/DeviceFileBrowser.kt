@@ -60,6 +60,8 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var renameTarget by remember { mutableStateOf<File?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showMoveDialog by remember { mutableStateOf(false) }
+    var moveDestination by remember { mutableStateOf("") }
     var undoBatch by remember { mutableStateOf<List<Pair<File, File>>>(emptyList()) }
     val scope = rememberCoroutineScope()
 
@@ -210,6 +212,10 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                         Text("${selectedPaths.size} selected", color = BrowserMint, fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            moveDestination = currentDirectory.canonicalPath
+                            showMoveDialog = true
+                        }) { Text("Move") }
                         TextButton(onClick = { confirmDelete = true }) { Text("Delete") }
                         TextButton(onClick = { selectedPaths = emptySet() }) { Text("Clear selection") }
                     }
@@ -305,6 +311,67 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
             }
         }
     }
+    if (showMoveDialog) {
+        AlertDialog(
+            onDismissRequest = { showMoveDialog = false },
+            title = { Text("Move selected items") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter an existing destination folder path inside shared storage. Existing items will never be overwritten.")
+                    OutlinedTextField(
+                        value = moveDestination,
+                        onValueChange = { moveDestination = it },
+                        label = { Text("Destination folder path") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val targets = entries.filter { it.absolutePath in selectedPaths }
+                    val destinationPath = moveDestination.trim()
+                    showMoveDialog = false
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            val moved = mutableListOf<Pair<File, File>>()
+                            runCatching {
+                                val rootPath = root.canonicalPath
+                                val destination = File(destinationPath).canonicalFile
+                                require(destination.isDirectory) { "Destination folder does not exist." }
+                                require(destination.path == rootPath || destination.path.startsWith(rootPath + File.separator)) {
+                                    "Destination must be inside shared storage."
+                                }
+                                targets.forEach { source ->
+                                    val sourcePath = source.canonicalFile
+                                    require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                    require(sourcePath.parentFile == currentDirectory.canonicalFile) { "Selected item is outside the current folder." }
+                                    require(sourcePath != destination && !destination.path.startsWith(sourcePath.path + File.separator)) {
+                                        "A folder cannot be moved into itself or one of its descendants."
+                                    }
+                                    val target = File(destination, source.name)
+                                    require(!target.exists()) { "Destination already contains: ${source.name}" }
+                                    require(source.renameTo(target)) { "Move failed for ${source.name}. The destination may be on an unsupported filesystem." }
+                                    moved += source to target
+                                }
+                                moved.toList()
+                            }.onFailure {
+                                moved.asReversed().forEach { (source, target) ->
+                                    if (target.exists() && !source.exists()) target.renameTo(source)
+                                }
+                            }
+                        }
+                        result.onSuccess { batch ->
+                            selectedPaths = emptySet()
+                            operationMessage = "${batch.size} item(s) moved successfully."
+                            refreshToken++
+                        }.onFailure { operationMessage = it.message ?: "Move failed; completed moves were rolled back where possible." }
+                    }
+                }) { Text("Move here") }
+            },
+            dismissButton = { TextButton(onClick = { showMoveDialog = false }) { Text("Cancel") } }
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
