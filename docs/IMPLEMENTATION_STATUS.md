@@ -170,3 +170,16 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - [x] Added a scrollable main screen so the browser remains reachable alongside Telegram setup.
 
 **Current boundary:** this is a read-only first browser slice. File opening, multi-select, copy/move, rename, delete, create-folder, sorting controls, media categories, SAF fallback refinements, and external SD-card roots are not implemented. Android protected app-data folders remain restricted. API 29 scoped-storage behavior is intentionally not described as unrestricted access. CI is running for this change; no APK has been generated and no physical-device browser test has been performed.
+
+
+## Local multi-selection and folder creation milestone (2026-12-11)
+
+- [x] Long-press any listed file or folder to enter/toggle multi-selection.
+- [x] Tap additional items to add/remove them while selection mode is active.
+- [x] Added Select all for the currently visible list and Clear selection.
+- [x] Added in-place folder creation in the current directory.
+- [x] Validates folder names, rejects dot segments, path separators, control characters, and names over 255 characters.
+- [x] Confirms the target remains a direct child of the current directory and refuses to overwrite existing items.
+- [x] Refreshes the visible listing after successful creation.
+
+**Current boundary:** selection is groundwork only; bulk copy/move/delete and per-item actions are not implemented. The file browser remains read-only apart from creating directories. This change is awaiting CI and has not been device-tested.
