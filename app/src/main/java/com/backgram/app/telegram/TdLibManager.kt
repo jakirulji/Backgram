@@ -1,6 +1,7 @@
 package com.backgram.app.telegram
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import com.backgram.app.BuildConfig
 import com.backgram.app.manifest.CloudManifest
@@ -12,6 +13,8 @@ import com.backgram.app.manifest.ManifestJournalReplayer
 import com.backgram.app.manifest.TdLibManifestJournalStore
 import com.backgram.app.manifest.SnapshotRecoveryCoordinator
 import com.backgram.app.manifest.TdLibSnapshotStore
+import com.backgram.app.transfer.LocalFileStager
+import com.backgram.app.transfer.StagedLocalFile
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -48,6 +51,12 @@ data class CloudManifestUiState(
     val journalEntries: Int = 0,
 )
 
+data class LocalFileUiState(
+    val isWorking: Boolean = false,
+    val stagedFile: StagedLocalFile? = null,
+    val error: String? = null,
+)
+
 data class CloudGroupUiState(
     val isChecking: Boolean = false,
     val isDiscovering: Boolean = false,
@@ -66,6 +75,8 @@ class TdLibManager(context: Context) {
     private val mutableCloudGroup = MutableStateFlow(CloudGroupUiState())
     val cloudGroupState: StateFlow<CloudGroupUiState> = mutableCloudGroup.asStateFlow()
     private val mutableManifestState = MutableStateFlow(CloudManifestUiState())
+    private val mutableLocalFileState = MutableStateFlow(LocalFileUiState())
+    val localFileState: StateFlow<LocalFileUiState> = mutableLocalFileState.asStateFlow()
     val manifestState: StateFlow<CloudManifestUiState> = mutableManifestState.asStateFlow()
     @Volatile private var manifestOperationRunning = false
     @Volatile private var client: Client? = null
@@ -216,6 +227,36 @@ class TdLibManager(context: Context) {
                     "Cloud catalogue restored; ${replay.appliedEntryIds.size} journal change(s) replayed."
             )
         }
+    }
+
+    /** Copies a user-selected SAF document into private staging and verifies its SHA-256. */
+    fun stageLocalFile(uri: Uri) {
+        if (mutableState.value.step != TelegramAuthStep.READY || mutableCloudGroup.value.chatId == null) {
+            mutableLocalFileState.value = LocalFileUiState(error = "Connect Telegram and prepare the Backgram Cloud group first.")
+            return
+        }
+        if (mutableLocalFileState.value.isWorking) return
+        mutableLocalFileState.value = LocalFileUiState(isWorking = true)
+        Thread {
+            try {
+                val staged = LocalFileStager(
+                    app.contentResolver,
+                    File(app.cacheDir, "backgram-staging")
+                ).stage(uri)
+                mutableLocalFileState.value = LocalFileUiState(
+                    stagedFile = staged
+                )
+            } catch (t: Throwable) {
+                mutableLocalFileState.value = LocalFileUiState(
+                    error = t.message ?: "Could not stage the selected document."
+                )
+            }
+        }.apply { name = "Backgram-FileStaging"; isDaemon = true }.start()
+    }
+
+    fun clearStagedFile() {
+        mutableLocalFileState.value.stagedFile?.let { File(it.localPath).delete() }
+        mutableLocalFileState.value = LocalFileUiState()
     }
 
     /** Creates a top-level virtual folder using an immutable Telegram journal event. */
