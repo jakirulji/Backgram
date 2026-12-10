@@ -95,7 +95,8 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                     val children = currentDirectory.listFiles()
                         ?: throw SecurityException("Android could not read this folder.")
                     children.filter { child ->
-                        !child.name.startsWith(".backgram-trash-") &&\n                            !child.name.startsWith(".backgram-copy-") &&
+                        !child.name.startsWith(".backgram-trash-") &&
+                            !child.name.startsWith(".backgram-copy-") &&
                             runCatching { child.canonicalFile.parentFile == canonicalParent }.getOrDefault(false)
                     }.sortedWith(
                         compareBy<File> { !it.isDirectory }
