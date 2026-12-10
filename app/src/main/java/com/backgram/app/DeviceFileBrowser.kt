@@ -67,6 +67,7 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     var renameTarget by remember { mutableStateOf<File?>(null) }
     var renameValue by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showTrashManager by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var moveDestination by remember { mutableStateOf("") }
     var showCopyDialog by remember { mutableStateOf(false) }
@@ -257,38 +258,11 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
                         TextButton(onClick = { selectedPaths = emptySet() }) { Text("Clear selection") }
                     }
                 }
-                if (trashEntries.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Backgram Trash • ${trashEntries.size} item(s)", color = BrowserMint, fontSize = 11.sp)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { confirmEmptyTrash = true }) { Text("Empty") }
-                        TextButton(onClick = {
-                            val batch = trashEntries
-                            scope.launch {
-                                val results = withContext(Dispatchers.IO) {
-                                    batch.asReversed().map { entry ->
-                                        runCatching {
-                                            val original = File(entry.originalPath)
-                                            val trashed = File(entry.trashPath)
-                                            require(trashed.exists()) { "Trashed item is missing: ${trashed.name}" }
-                                            require(!original.exists()) { "Original name is already in use: ${original.name}" }
-                                            require(trashed.canonicalFile.parentFile == original.parentFile.canonicalFile) { "Trash item location is invalid." }
-                                            require(trashed.renameTo(original)) { "Could not restore ${original.name}" }
-                                            trashStore.remove(entry.id)
-                                        }
-                                    }
-                                }
-                                val failed = results.count { it.isFailure }
-                                trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
-                                operationMessage = if (failed == 0) "Trash restored." else "$failed item(s) could not be restored."
-                                refreshToken++
-                            }
-                        }) { Text("Restore all") }
-                    }
-                    trashEntries.take(3).forEach { entry ->
-                        Text(File(entry.originalPath).name + " • " + formatBytes(File(entry.trashPath).let { if (it.isFile) it.length() else 0L }),
-                            color = BrowserMuted, fontSize = 10.sp)
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Backgram Trash • ${trashEntries.size} item(s)", color = BrowserMint, fontSize = 11.sp)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showTrashManager = true }) { Text("Manage") }
+                    TextButton(onClick = { confirmEmptyTrash = true }, enabled = trashEntries.isNotEmpty()) { Text("Empty") }
                 }
                 operationMessage?.let { message ->
                     Text(message, color = BrowserMuted, fontSize = 11.sp)
@@ -500,53 +474,146 @@ internal fun DeviceFileBrowser(hasAllFilesAccess: Boolean, onGrantAccess: () -> 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Move selected items to trash?") },
-            text = { Text("Selected files and folders will be hidden in their original locations. You can undo this action from the current screen. Nothing is permanently deleted.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    val targets = entries.filter { it.absolutePath in selectedPaths }
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            val moved = mutableListOf<TrashEntry>()
-                            runCatching {
-                                targets.forEach { source ->
-                                    require(source.exists()) { "Item no longer exists: ${source.name}" }
-                                    require(source.canonicalFile.parentFile == currentDirectory.canonicalFile) { "Item is outside the current folder." }
-                                    val hidden = File(source.parentFile, ".backgram-trash-" + UUID.randomUUID().toString() + "-" + source.name)
-                                    require(!hidden.exists()) { "Trash destination already exists." }
-                                    val record = trashStore.addPending(source, hidden)
-                                    try {
-                                        require(source.renameTo(hidden)) { "Could not move ${source.name} to trash." }
-                                        moved += record
-                                    } catch (failure: Throwable) {
-                                        trashStore.remove(record.id)
-                                        throw failure
+            title = { Text("Choose delete action") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${selectedPaths.size} selected item(s). Choose where to delete them from.",
+                        color = BrowserMuted, fontSize = 12.sp)
+                    Button(onClick = {
+                        confirmDelete = false
+                        val targets = entries.filter { it.absolutePath in selectedPaths }
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    targets.forEach { source ->
+                                        require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                        require(source.canonicalFile.parentFile == currentDirectory.canonicalFile) { "Item is outside the current folder." }
                                     }
-                                }
-                                moved.toList()
-                            }.onFailure {
-                                moved.asReversed().forEach { entry ->
-                                    val original = File(entry.originalPath)
-                                    val hidden = File(entry.trashPath)
-                                    if (hidden.exists() && !original.exists()) hidden.renameTo(original)
-                                    // Keep the durable record if rollback could not restore the item.
-                                    if (!hidden.exists() || original.exists()) {
-                                        runCatching { trashStore.remove(entry.id) }
+                                    targets.forEach { source ->
+                                        require(source.deleteRecursively()) { "Could not delete ${source.name}." }
                                     }
                                 }
                             }
+                            result.onSuccess {
+                                selectedPaths = emptySet()
+                                operationMessage = "${targets.size} item(s) permanently deleted from this device."
+                                refreshToken++
+                            }.onFailure { operationMessage = it.message ?: "Device deletion failed." }
                         }
-                        result.onSuccess { batch ->
-                            trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
-                            selectedPaths = emptySet()
-                            operationMessage = "${batch.size} item(s) moved to durable trash. Restore remains available after restart."
-                            refreshToken++
-                        }.onFailure { operationMessage = it.message ?: "Delete failed; completed changes were rolled back where possible." }
-                    }
-                }) { Text("Move to trash") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Delete from device") }
+                    Button(onClick = {
+                        confirmDelete = false
+                        operationMessage = "Cloud deletion is unavailable until Telegram file upload and cloud sync are implemented. No local files were changed."
+                    }, modifier = Modifier.fillMaxWidth(), enabled = false) { Text("Delete from cloud — not available yet") }
+                    Button(onClick = {
+                        confirmDelete = false
+                        operationMessage = "Delete from both requires confirmed cloud deletion first. Cloud sync is not implemented, so no local files were changed."
+                    }, modifier = Modifier.fillMaxWidth(), enabled = false) { Text("Delete from both — not available yet") }
+                    Button(onClick = {
+                        confirmDelete = false
+                        val targets = entries.filter { it.absolutePath in selectedPaths }
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                val moved = mutableListOf<TrashEntry>()
+                                runCatching {
+                                    targets.forEach { source ->
+                                        require(source.exists()) { "Item no longer exists: ${source.name}" }
+                                        require(source.canonicalFile.parentFile == currentDirectory.canonicalFile) { "Item is outside the current folder." }
+                                        val hidden = File(source.parentFile, ".backgram-trash-" + UUID.randomUUID().toString() + "-" + source.name)
+                                        require(!hidden.exists()) { "Trash destination already exists." }
+                                        val record = trashStore.addPending(source, hidden)
+                                        try {
+                                            require(source.renameTo(hidden)) { "Could not move ${source.name} to trash." }
+                                            moved += record
+                                        } catch (failure: Throwable) {
+                                            trashStore.remove(record.id)
+                                            throw failure
+                                        }
+                                    }
+                                    moved.toList()
+                                }.onFailure {
+                                    moved.asReversed().forEach { entry ->
+                                        val original = File(entry.originalPath)
+                                        val hidden = File(entry.trashPath)
+                                        if (hidden.exists() && !original.exists()) hidden.renameTo(original)
+                                        if (!hidden.exists() || original.exists()) runCatching { trashStore.remove(entry.id) }
+                                    }
+                                }
+                            }
+                            result.onSuccess { batch ->
+                                trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
+                                selectedPaths = emptySet()
+                                operationMessage = "${batch.size} item(s) moved to Backgram Trash."
+                                refreshToken++
+                            }.onFailure { operationMessage = it.message ?: "Move to Trash failed; completed changes were rolled back where possible." }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Move to trash") }
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { confirmDelete = false }) { Text("Close") } }
+        )
+    }
+
+    if (showTrashManager) {
+        AlertDialog(
+            onDismissRequest = { showTrashManager = false },
+            title = { Text("Backgram Trash (${trashEntries.size})") },
+            text = {
+                if (trashEntries.isEmpty()) Text("Trash is empty.", color = BrowserMuted)
+                else LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    items(trashEntries, key = { it.id }) { entry ->
+                        val trashed = File(entry.trashPath)
+                        val original = File(entry.originalPath)
+                        Column(Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(original.name, color = Color.White, fontWeight = FontWeight.Medium)
+                            Text((if (trashed.isDirectory) "Folder" else formatBytes(if (trashed.isFile) trashed.length() else 0L)) +
+                                " • " + original.parent, color = BrowserMuted, fontSize = 10.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                require(trashed.exists()) { "Trash item is missing." }
+                                                require(!original.exists()) { "The original name is already in use." }
+                                                require(trashed.canonicalFile.parentFile == original.parentFile.canonicalFile) { "Invalid Trash location." }
+                                                require(trashed.renameTo(original)) { "Could not restore ${original.name}." }
+                                                trashStore.remove(entry.id)
+                                            }
+                                        }
+                                        result.onSuccess {
+                                            trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
+                                            operationMessage = "Restored ${original.name}."
+                                            refreshToken++
+                                        }.onFailure { operationMessage = it.message ?: "Restore failed." }
+                                    }
+                                }) { Text("Restore") }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        val result = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                require(trashed.name.startsWith(".backgram-trash-")) { "Invalid Trash entry." }
+                                                require(trashed.exists()) { "Trash item is missing." }
+                                                require(trashed.deleteRecursively()) { "Could not permanently delete ${original.name}." }
+                                                trashStore.remove(entry.id)
+                                            }
+                                        }
+                                        result.onSuccess {
+                                            trashEntries = withContext(Dispatchers.IO) { trashStore.recover(root) }
+                                            operationMessage = "Permanently deleted ${original.name}."
+                                        }.onFailure { operationMessage = it.message ?: "Permanent deletion failed." }
+                                    }
+                                }) { Text("Delete permanently") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showTrashManager = false }) { Text("Done") } },
+            dismissButton = { TextButton(onClick = {
+                showTrashManager = false
+                if (trashEntries.isNotEmpty()) confirmEmptyTrash = true
+            }) { Text("Empty trash") } }
         )
     }
 
