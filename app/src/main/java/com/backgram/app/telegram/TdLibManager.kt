@@ -7,6 +7,7 @@ import com.backgram.app.manifest.CloudManifest
 import com.backgram.app.manifest.CloudFolder
 import com.backgram.app.manifest.JournalOperationType
 import com.backgram.app.manifest.ManifestJournalEntry
+import com.backgram.app.manifest.ManifestJournalCompactor
 import com.backgram.app.manifest.ManifestJournalReplayer
 import com.backgram.app.manifest.TdLibManifestJournalStore
 import com.backgram.app.manifest.SnapshotRecoveryCoordinator
@@ -243,13 +244,21 @@ class TdLibManager(context: Context) {
                 targetId = folder.id,
                 folder = folder,
             ))
-            val events = journal.readAll()
-            val updated = ManifestJournalReplayer.replay(base, events).manifest
+            var events = journal.readAll()
+            var updated = ManifestJournalReplayer.replay(base, events).manifest
+            var status = "Folder “$name” saved to Telegram."
+            if (events.size >= 100) {
+                ManifestJournalCompactor(journal, snapshots).compact(base)
+                updated = snapshots.recover().snapshot?.manifest
+                    ?: error("Compacted cloud snapshot could not be recovered")
+                events = journal.readAll()
+                status += " Snapshot checkpoint created automatically."
+            }
             CloudManifestUiState(
                 revision = updated.revision,
                 folders = updated.folders.sortedBy { it.name.lowercase() },
                 journalEntries = events.size,
-                message = "Folder “$name” saved to Telegram."
+                message = status
             )
         }
     }
