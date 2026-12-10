@@ -4,6 +4,11 @@ import android.content.Context
 import android.os.Build
 import com.backgram.app.BuildConfig
 import com.backgram.app.manifest.CloudManifest
+import com.backgram.app.manifest.CloudFolder
+import com.backgram.app.manifest.JournalOperationType
+import com.backgram.app.manifest.ManifestJournalEntry
+import com.backgram.app.manifest.ManifestJournalReplayer
+import com.backgram.app.manifest.TdLibManifestJournalStore
 import com.backgram.app.manifest.SnapshotRecoveryCoordinator
 import com.backgram.app.manifest.TdLibSnapshotStore
 import org.drinkless.tdlib.Client
@@ -21,6 +26,7 @@ import android.security.keystore.KeyProperties
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
 
 enum class TelegramAuthStep { INITIALIZING, PHONE, CODE, PASSWORD, EMAIL, EMAIL_CODE, REGISTRATION, OTHER_DEVICE, READY, ERROR, CLOSED }
 
@@ -37,6 +43,8 @@ data class CloudManifestUiState(
     val revision: Long? = null,
     val message: String? = null,
     val error: String? = null,
+    val folders: List<CloudFolder> = emptyList(),
+    val journalEntries: Int = 0,
 )
 
 data class CloudGroupUiState(
@@ -183,8 +191,70 @@ class TdLibManager(context: Context) {
     }
 
 
-    /** Reads the committed cloud catalogue, creating revision 1 only when none exists. */
+    /** Restores the committed snapshot and replays the Telegram-backed journal. */
     fun restoreOrInitializeCloudManifest() {
+        runManifestOperation("Reading cloud catalogue…") { active, chatId ->
+            val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
+            val restored = snapshots.recover().snapshot
+            if (restored == null) {
+                snapshots.publish(CloudManifest(
+                    revision = 1L, parentRevision = null,
+                    createdAtEpochMillis = System.currentTimeMillis(),
+                    folders = emptyList(), files = emptyList(),
+                ))
+            }
+            val journal = TdLibManifestJournalStore(active, chatId)
+            val base = snapshots.recover().snapshot?.manifest ?: error("No committed cloud snapshot could be recovered")
+            val events = journal.readAll()
+            val replay = ManifestJournalReplayer.replay(base, events)
+            CloudManifestUiState(
+                revision = replay.manifest.revision,
+                folders = replay.manifest.folders.sortedBy { it.name.lowercase() },
+                journalEntries = events.size,
+                message = if (restored == null) "Cloud catalogue initialized." else
+                    "Cloud catalogue restored; ${replay.appliedEntryIds.size} journal change(s) replayed."
+            )
+        }
+    }
+
+    /** Creates a top-level virtual folder using an immutable Telegram journal event. */
+    fun createCloudFolder(rawName: String) {
+        val name = rawName.trim()
+        if (name.isBlank() || name == "." || name == ".." || name.contains("/") || name.contains("\\\\") || name.length > 255) {
+            mutableManifestState.value = mutableManifestState.value.copy(error = "Enter a valid folder name (1–255 characters, without path separators).")
+            return
+        }
+        runManifestOperation("Creating cloud folder…") { active, chatId ->
+            val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
+            val base = snapshots.recover().snapshot?.manifest ?: error("Initialize or restore the cloud catalogue first")
+            val journal = TdLibManifestJournalStore(active, chatId)
+            val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+            if (current.folders.any { it.parentFolderId == null && it.name.equals(name, ignoreCase = true) }) {
+                error("A top-level folder with this name already exists")
+            }
+            val now = System.currentTimeMillis()
+            val folder = CloudFolder(UUID.randomUUID().toString(), null, name, now, now)
+            journal.append(ManifestJournalEntry(
+                entryId = UUID.randomUUID().toString(),
+                baseRevision = current.revision,
+                revision = current.revision + 1L,
+                createdAtEpochMillis = now,
+                operation = JournalOperationType.UPSERT_FOLDER,
+                targetId = folder.id,
+                folder = folder,
+            ))
+            val events = journal.readAll()
+            val updated = ManifestJournalReplayer.replay(base, events).manifest
+            CloudManifestUiState(
+                revision = updated.revision,
+                folders = updated.folders.sortedBy { it.name.lowercase() },
+                journalEntries = events.size,
+                message = "Folder “$name” saved to Telegram."
+            )
+        }
+    }
+
+    private fun runManifestOperation(label: String, operation: (Client, Long) -> CloudManifestUiState) {
         val chatId = mutableCloudGroup.value.chatId
         val active = client
         if (mutableState.value.step != TelegramAuthStep.READY || chatId == null || active == null) {
@@ -195,32 +265,13 @@ class TdLibManager(context: Context) {
             if (manifestOperationRunning) return
             manifestOperationRunning = true
         }
-        mutableManifestState.value = CloudManifestUiState(isWorking = true, message = "Reading cloud catalogue…")
+        mutableManifestState.value = mutableManifestState.value.copy(isWorking = true, message = label, error = null)
         Thread {
             try {
-                val store = TdLibSnapshotStore(active, chatId)
-                val recovery = SnapshotRecoveryCoordinator(store)
-                val restored = recovery.recover().snapshot
-                val manifest = if (restored != null) {
-                    restored.manifest
-                } else {
-                    val initial = CloudManifest(
-                        revision = 1L,
-                        parentRevision = null,
-                        createdAtEpochMillis = System.currentTimeMillis(),
-                        folders = emptyList(),
-                        files = emptyList(),
-                    )
-                    recovery.publish(initial)
-                    initial
-                }
-                mutableManifestState.value = CloudManifestUiState(
-                    revision = manifest.revision,
-                    message = if (restored == null) "New cloud catalogue initialized." else "Cloud catalogue restored and verified."
-                )
+                mutableManifestState.value = operation(active, chatId)
             } catch (t: Throwable) {
-                mutableManifestState.value = CloudManifestUiState(
-                    error = t.message ?: "Cloud catalogue operation failed."
+                mutableManifestState.value = mutableManifestState.value.copy(
+                    isWorking = false, error = t.message ?: "Cloud catalogue operation failed."
                 )
             } finally {
                 synchronized(this) { manifestOperationRunning = false }
