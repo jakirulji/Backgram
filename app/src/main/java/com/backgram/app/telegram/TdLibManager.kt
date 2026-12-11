@@ -434,6 +434,9 @@ class TdLibManager(context: Context) {
             val uploadedChunks = mutableListOf<CloudChunk>()
             val temporaryParts = mutableListOf<File>()
             try {
+                // Recover Telegram messages accepted by Telegram just before the app/process died,
+                // but whose message IDs were not yet persisted in the local transfer journal.
+                val orphanedMessages = findOrphanedUploadChunks(active, chatId, staged.id)
                 planned.forEach { plan ->
                     ensureTransferNotCancelled(session.id)
                     val saved = session.chunks[plan.index]
@@ -475,7 +478,10 @@ class TdLibManager(context: Context) {
                         while (true) { val n = input.read(buffer); if (n < 0) break; chunkDigest.update(buffer, 0, n) }
                     }
                     val hash = chunkDigest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    val uploaded = uploadDocumentPart(active, chatId, part, staged.id, plan.index, hash)
+                    val marker = "backgram:v1:${staged.id}:${plan.index}:${hash}"
+                    val uploaded = orphanedMessages[marker] ?: uploadDocumentPart(
+                        active, chatId, part, staged.id, plan.index, hash
+                    )
                     uploadedChunks += CloudChunk(
                         plan.index, plan.offsetBytes, plan.sizeBytes, hash, uploaded.first, uploaded.second
                     )
@@ -528,6 +534,47 @@ class TdLibManager(context: Context) {
                 temporaryParts.forEach { it.delete() }
             }
         }
+    }
+
+    /**
+     * Finds recent, fully uploaded chunk messages for this logical file. This closes the crash
+     * window between Telegram accepting SendMessage and the local session persisting its result.
+     * Only exact content-addressed markers are reused; incomplete/failed sends are ignored.
+     */
+    private fun findOrphanedUploadChunks(
+        active: Client,
+        chatId: Long,
+        logicalFileId: String,
+    ): Map<String, Pair<Long, String>> {
+        val prefix = "backgram:v1:$logicalFileId:"
+        val recovered = linkedMapOf<String, Pair<Long, String>>()
+        var fromMessageId = 0L
+        var pages = 0
+        while (pages < 20) { // bounded scan: at most the latest 2,000 group messages
+            val page = awaitTd(
+                active, TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false), 60_000L
+            ) as? TdApi.Messages ?: break
+            if (page.messages.isEmpty()) break
+            page.messages.forEach { message ->
+                val content = message.content as? TdApi.MessageDocument ?: return@forEach
+                val caption = content.caption.text
+                if (!caption.startsWith(prefix)) return@forEach
+                if (message.sendingState != null) return@forEach
+                val document = content.document
+                val remoteId = document.document.remote.id
+                if (remoteId.isBlank()) return@forEach
+                val suffix = caption.removePrefix(prefix)
+                val parts = suffix.split(":")
+                if (parts.size != 2 || parts[0].toIntOrNull() == null ||
+                    !parts[1].matches(Regex("[a-fA-F0-9]{64}"))) return@forEach
+                recovered.putIfAbsent(caption, message.id to remoteId)
+            }
+            val oldestId = page.messages.minOfOrNull { it.id } ?: break
+            if (oldestId <= 0L || oldestId == fromMessageId || page.messages.size < 100) break
+            fromMessageId = oldestId
+            pages++
+        }
+        return recovered
     }
 
     private fun uploadDocumentPart(
