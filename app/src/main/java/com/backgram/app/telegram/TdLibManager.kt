@@ -101,8 +101,22 @@ class TdLibManager(context: Context) {
     @Volatile private var cloudDiscoveryStarted = false
 
     init {
+        recoverInterruptedSessions()
         refreshTransferSessions()
         restoreInterruptedUpload()
+    }
+
+    private fun recoverInterruptedSessions() {
+        runCatching {
+            transferSessionStore.all().filter {
+                it.status == TransferStatus.RUNNING || it.status == TransferStatus.PENDING
+            }.forEach { session ->
+                transferSessionStore.save(session.copy(
+                    status = TransferStatus.PAUSED,
+                    lastError = "App closed before this transfer finished. Retry to continue."
+                ))
+            }
+        }
     }
 
     private fun saveTransferSession(session: TransferSession): TransferSession {
