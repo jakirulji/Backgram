@@ -406,7 +406,8 @@ class TdLibManager(context: Context) {
             } else descriptors.map {
                 TransferChunkSession(it.index.toInt(), it.offsetBytes, it.sizeBytes)
             }
-            var session = transferSessionStore.get(staged.id) ?: transferSessionStore.save(TransferSession(
+            val previousSession = transferSessionStore.get(staged.id)
+            var session = previousSession ?: transferSessionStore.save(TransferSession(
                 id = staged.id,
                 direction = TransferDirection.UPLOAD,
                 logicalFileId = staged.id,
@@ -436,7 +437,10 @@ class TdLibManager(context: Context) {
             try {
                 // Recover Telegram messages accepted by Telegram just before the app/process died,
                 // but whose message IDs were not yet persisted in the local transfer journal.
-                val orphanedMessages = findOrphanedUploadChunks(active, chatId, staged.id)
+                val orphanedMessages = if (previousSession != null &&
+                    previousSession.chunks.any { it.status == TransferChunkStatus.PENDING }) {
+                    findOrphanedUploadChunks(active, chatId, staged.id)
+                } else emptyMap()
                 planned.forEach { plan ->
                     ensureTransferNotCancelled(session.id)
                     val saved = session.chunks[plan.index]
