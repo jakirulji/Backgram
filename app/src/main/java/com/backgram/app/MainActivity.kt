@@ -85,6 +85,7 @@ private fun BackgramApp(manager: TdLibManager) {
     val cloudGroup by manager.cloudGroupState.collectAsState()
     val cloudManifest by manager.manifestState.collectAsState()
     val localFile by manager.localFileState.collectAsState()
+    val transferSessions by manager.transferSessions.collectAsState()
     val context = LocalContext.current
     val legacyStoragePermissions = remember {
         if (Build.VERSION.SDK_INT <= 28) arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -321,6 +322,13 @@ private fun BackgramApp(manager: TdLibManager) {
                                 }
                                 if (cloudGroup.chatId != null) {
                                     Spacer(Modifier.height(8.dp))
+                                    TransferCenter(
+                                        sessions = transferSessions,
+                                        onRetry = manager::retryTransfer,
+                                        onCancel = manager::cancelTransfer,
+                                        onRefresh = manager::refreshTransferSessions
+                                    )
+                                    Spacer(Modifier.height(14.dp))
                                     Text("CLOUD CATALOGUE", color = Mint, fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                                     cloudManifest.revision?.let {
