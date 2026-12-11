@@ -42,6 +42,7 @@ import java.util.UUID
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 
 enum class TelegramAuthStep { INITIALIZING, PHONE, CODE, PASSWORD, EMAIL, EMAIL_CODE, REGISTRATION, OTHER_DEVICE, READY, ERROR, CLOSED }
 
@@ -91,13 +92,77 @@ class TdLibManager(context: Context) {
     private val mutableLocalFileState = MutableStateFlow(LocalFileUiState())
     val localFileState: StateFlow<LocalFileUiState> = mutableLocalFileState.asStateFlow()
     val manifestState: StateFlow<CloudManifestUiState> = mutableManifestState.asStateFlow()
+    private val mutableTransferSessions = MutableStateFlow<List<TransferSession>>(emptyList())
+    val transferSessions: StateFlow<List<TransferSession>> = mutableTransferSessions.asStateFlow()
+    private val cancelledTransfers = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var manifestOperationRunning = false
     @Volatile private var client: Client? = null
     @Volatile private var started = false
     @Volatile private var cloudDiscoveryStarted = false
 
     init {
+        refreshTransferSessions()
         restoreInterruptedUpload()
+    }
+
+    private fun saveTransferSession(session: TransferSession): TransferSession {
+        val saved = saveTransferSession(session)
+        refreshTransferSessions()
+        return saved
+    }
+
+    fun refreshTransferSessions() {
+        mutableTransferSessions.value = runCatching { transferSessionStore.all() }.getOrDefault(emptyList())
+    }
+
+    fun cancelTransfer(sessionId: String) {
+        val session = transferSessionStore.get(sessionId) ?: return
+        if (session.status == TransferStatus.COMPLETED || session.status == TransferStatus.CANCELLED) return
+        cancelledTransfers.add(sessionId)
+        if (!manifestOperationRunning) {
+            saveTransferSession(session.copy(status = TransferStatus.CANCELLED, lastError = "Cancelled by user."))
+        }
+    }
+
+    private fun ensureTransferNotCancelled(sessionId: String) {
+        if (cancelledTransfers.contains(sessionId)) {
+            throw java.util.concurrent.CancellationException("Transfer cancelled by user.")
+        }
+    }
+
+    fun retryTransfer(sessionId: String) {
+        val session = transferSessionStore.get(sessionId) ?: return
+        if (session.status == TransferStatus.COMPLETED) return
+        when (session.direction) {
+            TransferDirection.UPLOAD -> {
+                val staged = StagedLocalFile(
+                    id = session.logicalFileId,
+                    originalUri = session.originalUri.orEmpty(),
+                    displayName = session.displayName,
+                    mimeType = session.mimeType,
+                    sizeBytes = session.sizeBytes,
+                    sha256 = session.fileSha256,
+                    localPath = session.localPath
+                )
+                if (!File(staged.localPath).isFile) {
+                    mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "The staged source file is missing. Select the original file again.")
+                    return
+                }
+                mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
+                cancelledTransfers.remove(sessionId)
+                uploadStagedFile()
+            }
+            TransferDirection.DOWNLOAD -> {
+                val cloudFile = mutableManifestState.value.files.firstOrNull { it.id == session.logicalFileId }
+                val uri = session.destinationUri?.let(Uri::parse)
+                if (cloudFile == null || uri == null) {
+                    mutableManifestState.value = mutableManifestState.value.copy(error = "Refresh the cloud catalogue and choose a download destination again.")
+                    return
+                }
+                cancelledTransfers.remove(sessionId)
+                downloadCloudFile(cloudFile, uri)
+            }
+        }
     }
 
     private fun restoreInterruptedUpload() {
@@ -354,6 +419,7 @@ class TdLibManager(context: Context) {
             val temporaryParts = mutableListOf<File>()
             try {
                 planned.forEach { plan ->
+                    ensureTransferNotCancelled(session.id)
                     val saved = session.chunks[plan.index]
                     if (saved.status == TransferChunkStatus.COMPLETED) {
                         val messageId = saved.telegramMessageId
@@ -534,6 +600,7 @@ class TdLibManager(context: Context) {
             try {
                 java.io.RandomAccessFile(assembled, "rw").use { output ->
                     ordered.forEach { chunk ->
+                        ensureTransferNotCancelled(session.id)
                         val saved = session.chunks[chunk.index]
                         val alreadyVerified = saved.status == TransferChunkStatus.COMPLETED &&
                             saved.sha256.equals(chunk.sha256, true) &&
