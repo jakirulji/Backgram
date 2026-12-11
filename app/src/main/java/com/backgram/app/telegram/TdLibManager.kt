@@ -106,7 +106,7 @@ class TdLibManager(context: Context) {
     }
 
     private fun saveTransferSession(session: TransferSession): TransferSession {
-        val saved = saveTransferSession(session)
+        val saved = transferSessionStore.save(session)
         refreshTransferSessions()
         return saved
     }
@@ -148,6 +148,7 @@ class TdLibManager(context: Context) {
                     mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "The staged source file is missing. Select the original file again.")
                     return
                 }
+                saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = null))
                 mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
                 cancelledTransfers.remove(sessionId)
                 uploadStagedFile()
@@ -159,6 +160,7 @@ class TdLibManager(context: Context) {
                     mutableManifestState.value = mutableManifestState.value.copy(error = "Refresh the cloud catalogue and choose a download destination again.")
                     return
                 }
+                saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = null))
                 cancelledTransfers.remove(sessionId)
                 downloadCloudFile(cloudFile, uri)
             }
