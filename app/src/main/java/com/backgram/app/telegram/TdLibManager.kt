@@ -96,6 +96,7 @@ class TdLibManager(context: Context) {
     private val mutableTransferSessions = MutableStateFlow<List<TransferSession>>(emptyList())
     val transferSessions: StateFlow<List<TransferSession>> = mutableTransferSessions.asStateFlow()
     private val cancelledTransfers = ConcurrentHashMap.newKeySet<String>()
+    private val pausedTransfers = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var manifestOperationRunning = false
     @Volatile private var client: Client? = null
     @Volatile private var started = false
@@ -142,6 +143,20 @@ class TdLibManager(context: Context) {
             saveTransferSession(session.copy(status = TransferStatus.CANCELLED, lastError = "Cancelled by user."))
         }
     }
+
+    /** Pauses work when Android stops a foreground worker, for example after network loss. */
+    fun pauseTransfer(sessionId: String) {
+        val session = transferSessionStore.get(sessionId) ?: return
+        if (session.status == TransferStatus.COMPLETED || session.status == TransferStatus.CANCELLED) return
+        pausedTransfers.add(sessionId)
+        cancelledTransfers.add(sessionId)
+        if (!manifestOperationRunning) {
+            saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = "Paused by Android; retry when background execution is available."))
+        }
+    }
+
+    fun isUserCancellationRequested(sessionId: String): Boolean =
+        cancelledTransfers.contains(sessionId) && !pausedTransfers.contains(sessionId)
 
     private fun ensureTransferNotCancelled(sessionId: String) {
         if (cancelledTransfers.contains(sessionId)) {
@@ -539,7 +554,17 @@ class TdLibManager(context: Context) {
                     message = "Uploaded and verified “" + staged.displayName + "” in " + uploadedChunks.size + " Telegram chunk(s)."
                 )
             } catch (t: Throwable) {
-                transferSessionStore.save(session.copy(status = TransferStatus.FAILED, lastError = t.message ?: "Upload interrupted."))
+                val paused = pausedTransfers.remove(session.id)
+                val cancelled = cancelledTransfers.remove(session.id)
+                val status = if (paused) TransferStatus.PAUSED
+                    else if (cancelled || t is java.util.concurrent.CancellationException) TransferStatus.CANCELLED
+                    else TransferStatus.FAILED
+                transferSessionStore.save(session.copy(
+                    status = status,
+                    lastError = if (paused) "Paused by Android; retry when background execution is available."
+                        else t.message ?: "Upload interrupted."
+                ))
+                refreshTransferSessions()
                 throw t
             } finally {
                 temporaryParts.forEach { it.delete() }
@@ -747,7 +772,17 @@ class TdLibManager(context: Context) {
                     message = "Downloaded and SHA-256 verified: " + cloudFile.name
                 )
             } catch (t: Throwable) {
-                transferSessionStore.save(session.copy(status = TransferStatus.FAILED, lastError = t.message ?: "Download interrupted."))
+                val paused = pausedTransfers.remove(session.id)
+                val cancelled = cancelledTransfers.remove(session.id)
+                val status = if (paused) TransferStatus.PAUSED
+                    else if (cancelled || t is java.util.concurrent.CancellationException) TransferStatus.CANCELLED
+                    else TransferStatus.FAILED
+                transferSessionStore.save(session.copy(
+                    status = status,
+                    lastError = if (paused) "Paused by Android; retry when background execution is available."
+                        else t.message ?: "Download interrupted."
+                ))
+                refreshTransferSessions()
                 throw t
             }
         }
