@@ -51,6 +51,7 @@ internal fun SyncCenter(
     var scanning by remember { mutableStateOf(false) }
     var plan by remember { mutableStateOf<SyncPlan?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var queuedUploads by remember { mutableStateOf(0) }
     val context = LocalContext.current
     val baselineStore = remember(context) { SyncBaselineStore(File(context.filesDir, "backgram-sync-baselines.json")) }
     val scope = rememberCoroutineScope()
@@ -108,6 +109,17 @@ internal fun SyncCenter(
                     Summary("Download", result.downloadCount)
                     Summary("Conflict", result.conflictCount)
                     Summary("Matched", result.inSyncCount)
+                }
+                val safeUploadCount = result.items.count { it.action == SyncAction.UPLOAD_NEW && it.local != null }
+                if (safeUploadCount > 0) {
+                    Button(onClick = {
+                        queuedUploads = SyncActionExecutor.executeNewUploads(result.items, onUploadLocal)
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Queue all $safeUploadCount new uploads")
+                    }
+                }
+                if (queuedUploads > 0) {
+                    Text("$queuedUploads upload(s) submitted to the resumable background transfer system.", color = Color(0xFF8CE0B5), fontSize = 11.sp)
                 }
                 Text("REVIEW REQUIRED", color = Color(0xFF8CE0B5), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 result.items.take(30).forEach { item ->
