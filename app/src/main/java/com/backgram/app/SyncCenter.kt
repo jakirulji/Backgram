@@ -1,0 +1,125 @@
+package com.backgram.app
+
+import android.os.Environment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.backgram.app.manifest.CloudFile
+import com.backgram.app.manifest.CloudFolder
+import com.backgram.app.sync.CloudSyncFile
+import com.backgram.app.sync.LocalSyncScanner
+import com.backgram.app.sync.SyncAction
+import com.backgram.app.sync.SyncPlan
+import com.backgram.app.sync.SyncPlanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun SyncCenter(
+    hasAllFilesAccess: Boolean,
+    cloudReady: Boolean,
+    cloudFolders: List<CloudFolder>,
+    cloudFiles: List<CloudFile>,
+) {
+    var scanning by remember { mutableStateOf(false) }
+    var plan by remember { mutableStateOf<SyncPlan?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    Surface(color = Color(0xFF1A2521), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("TWO-WAY SYNC", color = Color(0xFF8CE0B5), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text("Compare device storage with Telegram Cloud", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Backgram hashes local files and compares them with the cloud catalogue. Missing files are never treated as deletion.",
+                color = Color(0xFFA6B5AE), fontSize = 12.sp, lineHeight = 18.sp
+            )
+            Button(
+                onClick = {
+                    scanning = true
+                    error = null
+                    scope.launch {
+                        try {
+                            plan = withContext(Dispatchers.IO) {
+                                val root = Environment.getExternalStorageDirectory()
+                                val local = LocalSyncScanner.scan(root)
+                                val cloud = cloudFiles.map { file ->
+                                    CloudSyncFile(SyncPlanner.cloudRelativePath(file, cloudFolders), file)
+                                }
+                                SyncPlanner.plan(local, cloud)
+                            }
+                        } catch (t: Throwable) {
+                            error = t.message ?: "Sync analysis failed."
+                        } finally {
+                            scanning = false
+                        }
+                    }
+                },
+                enabled = hasAllFilesAccess && cloudReady && !scanning,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (scanning) CircularProgressIndicator(color = Color(0xFF101916), strokeWidth = 2.dp)
+                else Text("Analyze changes")
+            }
+            if (!hasAllFilesAccess) Text("Grant All files access before scanning device storage.", color = Color(0xFFFFC36B), fontSize = 12.sp)
+            if (!cloudReady) Text("Initialize or restore the Telegram Cloud catalogue first.", color = Color(0xFFFFC36B), fontSize = 12.sp)
+            error?.let { Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp) }
+            plan?.let { result ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Summary("Upload", result.uploadCount)
+                    Summary("Download", result.downloadCount)
+                    Summary("Conflict", result.conflictCount)
+                    Summary("Matched", result.inSyncCount)
+                }
+                Text("REVIEW REQUIRED", color = Color(0xFF8CE0B5), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                result.items.take(30).forEach { item ->
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF24332D), RoundedCornerShape(10.dp)).padding(10.dp)) {
+                        Text(item.relativePath, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(item.action.name.replace('_', ' '), color = actionColor(item.action), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(item.explanation, color = Color(0xFFA6B5AE), fontSize = 11.sp, lineHeight = 16.sp)
+                    }
+                }
+                if (result.items.size > 30) Text("Showing first 30 of " + result.items.size + " entries.", color = Color(0xFFA6B5AE), fontSize = 11.sp)
+                Text(
+                    "This stage is a safe change-analysis preview. It does not upload, overwrite, or delete files yet. First-run files with the same path but different hashes are flagged for review because no shared baseline exists.",
+                    color = Color(0xFFFFC36B), fontSize = 11.sp, lineHeight = 16.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Summary(label: String, count: Int) {
+    Column {
+        Text(count.toString(), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color(0xFFA6B5AE), fontSize = 9.sp)
+    }
+}
+
+private fun actionColor(action: SyncAction): Color = when (action) {
+    SyncAction.IN_SYNC -> Color(0xFF8CE0B5)
+    SyncAction.UPLOAD_NEW, SyncAction.UPLOAD_UPDATE -> Color(0xFF8BC7FF)
+    SyncAction.DOWNLOAD_NEW, SyncAction.DOWNLOAD_UPDATE -> Color(0xFFBDA7FF)
+    else -> Color(0xFFFFC36B)
+}
