@@ -209,6 +209,12 @@ private fun BackgramApp(manager: TdLibManager) {
                         }
                     }
                 )
+                SyncCenter(
+                    hasAllFilesAccess = hasAllFilesAccess,
+                    cloudReady = cloudManifest.revision != null,
+                    cloudFolders = cloudManifest.folders,
+                    cloudFiles = cloudManifest.files,
+                )
                 Spacer(Modifier.height(22.dp))
                 Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
