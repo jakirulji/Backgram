@@ -1,6 +1,6 @@
 # Backgram implementation status
 
-Last updated: 2026-12-11
+Last updated: 2026-12-14
 
 APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do not create artifacts. Do not dispatch a build unless the user explicitly asks for an APK.
 
@@ -59,9 +59,13 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 - [x] Bounded-memory per-chunk and whole-file SHA-256 hashing
 - [x] Unit tests authored for chunk-planner boundaries, invalid input, and hash verification
 - [ ] Verify current Telegram Free account upload/download limits and safe chunk size using real TDLib behavior
-- [ ] Telegram media upload/download adapter
-- [ ] Resumable, idempotent chunk transfer with persisted checkpoints
-- [ ] Whole-file reconstruction and integrity verification on device
+- [x] Telegram media upload/download adapter through TDLib
+- [x] Resumable, idempotent chunk transfer with persisted checkpoints
+- [x] Whole-file reconstruction and integrity verification before destination write
+- [x] Reconcile orphaned upload chunks from recent Telegram history using exact file/chunk/SHA-256 markers (bounded scan)
+- [x] Automatically enqueue uploads/downloads in a network-constrained foreground WorkManager worker
+- [x] Recover interrupted worker sessions and distinguish Android/system pauses from explicit user cancellation
+- [ ] Device-test long-running foreground transfers, network-loss pause/resume, force-stop recovery, and notification/cancel behavior
 
 ## Synchronization and file manager
 
@@ -70,7 +74,7 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 - [ ] Virtual folder tree UI
 - [ ] Room database integration
 - [ ] Two-way sync engine and conflict handling
-- [ ] WorkManager transfer queue and foreground transfer UX
+- [x] WorkManager transfer queue and foreground transfer UX (CI-compiled; physical-device validation pending)
 - [ ] Restore catalogue on a second device using the same Telegram account
 
 ## Security and release
@@ -89,9 +93,11 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 - Java toolchain: 17
 - Android Gradle Plugin: 9.4.0
 - Gradle distribution: 9.6.0
-- TDLib Android dependency: `io.github.tdlib-android:core:0.1.1`
+- TDLib Android dependency: `io.github.tdlib-android:core:0.1.3`
 
 ## Engineering notes
+
+Background transfers use a unique WorkManager request per transfer ID with a connected-network constraint and a foreground `dataSync` notification. The worker shares the process-wide TDLib manager, monitors the durable transfer session, and retries paused/failed work. If Android stops the worker because constraints change, the transfer is checkpoint-paused rather than marked user-cancelled. Actual Android-version foreground-service limits, OEM battery management, large-file runtime, and force-stop behavior still require physical-device validation.
 
 TDLib is asynchronous and authorization is driven by `updateAuthorizationState`. Login codes and 2-step passwords are entered by the user in Backgram; the app must not scrape Telegram notifications or SMS.
 
