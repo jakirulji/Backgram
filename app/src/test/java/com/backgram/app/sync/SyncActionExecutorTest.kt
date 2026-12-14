@@ -41,7 +41,7 @@ class SyncActionExecutorTest {
         assertFalse(SyncActionExecutor.execute(invalid, {}, {}))
     }
     @Test fun batchUploadQueuesOnlyNewLocalFiles() {
-        val newA = SyncPlanItem("docs/a.txt", SyncAction.UPLOAD_NEW, local = local, explanation = "new")
+        val newA = SyncPlanItem("docs/a.txt", SyncAction.UPLOAD_NEW, local = local.copy(relativePath = "docs/a.txt"), explanation = "new")
         val newB = SyncPlanItem("docs/b.txt", SyncAction.UPLOAD_NEW, local = local.copy(relativePath = "docs/b.txt"), explanation = "new")
         val update = SyncPlanItem("docs/c.txt", SyncAction.UPLOAD_UPDATE, local = local, cloud = cloud, explanation = "update")
         val conflict = SyncPlanItem("docs/d.txt", SyncAction.CONFLICT, local = local, cloud = cloud, explanation = "conflict")
