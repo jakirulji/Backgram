@@ -101,14 +101,11 @@ private fun BackgramApp(manager: TdLibManager) {
         uri?.let(manager::stageLocalFile)
     }
     var pendingCloudDownload by remember { mutableStateOf<CloudFile?>(null) }
-    var pendingCloudDownloadPath by remember { mutableStateOf<String?>(null) }
     var pendingCloudDelete by remember { mutableStateOf<CloudFile?>(null) }
     val cloudDownloadPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val selected = pendingCloudDownload
         pendingCloudDownload = null
-        val syncPath = pendingCloudDownloadPath
-        pendingCloudDownloadPath = null
-        if (uri != null && selected != null) manager.downloadCloudFile(selected, uri, syncPath)
+        if (uri != null && selected != null) manager.downloadCloudFile(selected, uri)
     }
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -220,7 +217,6 @@ private fun BackgramApp(manager: TdLibManager) {
                     onUploadLocal = manager::stageAndUploadSyncFile,
                     onDownloadCloud = { candidate ->
                         pendingCloudDownload = candidate.file
-                        pendingCloudDownloadPath = candidate.relativePath
                         cloudDownloadPicker.launch(candidate.file.name)
                     },
                 )
