@@ -795,3 +795,23 @@ This is deliberately read-only. Next file-manager layers are safe file opening, 
 The device browser now supports long-press selection, tap-to-toggle additional items, Select all for the currently filtered list, and Clear selection. Users can create a folder in the current directory. Folder names are validated against path traversal and invalid separators/control characters; creation is restricted to a direct child of the current directory and does not overwrite existing entries.
 
 Next: implement safe file opening and item details, then rename, copy/move, and delete with confirmation/undo. Multi-selection currently does not execute bulk operations.
+
+
+---
+
+## 28. Two-way sync action execution milestone (2026-12-14)
+
+The initial sync planner is now connected to the existing durable Telegram transfer pipeline:
+
+- Sync Center exposes an explicit action for local-only files (resumable upload) and cloud-only files (choose a destination, then resumable download).
+- Local sync uploads stage the source into app-private storage first; the original file is never modified.
+- Uploads preserve the local relative folder path by creating/reusing the corresponding virtual cloud folders before publishing the file record.
+- Upload sessions continue to use the existing chunk journal, Telegram message verification, SHA-256 checks, retry, and background WorkManager recovery.
+- A successful sync upload writes the last-common baseline only after the cloud file record is committed.
+- Downloads still require the user to choose a destination through Android's document picker. A subsequent sync scan records the baseline only after local and cloud hashes match at the intended relative path.
+- Existing-file update candidates, conflicts, and missing-side cases are deliberately not auto-executed. Versioned replacement and conflict resolution are not yet implemented.
+- No sync action automatically deletes local or cloud content.
+
+The new executor has unit tests for upload/download routing, missing payloads, and refusal to dispatch updates/conflicts. The implementation is source-level until the latest GitHub Actions run completes and still needs real-device tests for SAF destinations, large files, pause/resume, and second-device restore.
+
+**Next:** complete versioned file replacement and explicit conflict-resolution actions, then validate single-writer manifest behavior before enabling automatic/background sync scheduling.
