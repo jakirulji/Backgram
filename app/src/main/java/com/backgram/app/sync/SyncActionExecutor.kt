@@ -9,18 +9,20 @@ object SyncActionExecutor {
         item: SyncPlanItem,
         upload: (LocalSyncFile) -> Unit,
         download: (CloudSyncFile) -> Unit,
-    ): Boolean = when (item.action) {
-        SyncAction.UPLOAD_NEW -> {
-            val local = item.local ?: return false
-            upload(local)
-            true
+    ): Boolean {
+        return when (item.action) {
+            SyncAction.UPLOAD_NEW -> {
+                val local = item.local ?: return false
+                upload(local)
+                true
+            }
+            SyncAction.DOWNLOAD_NEW -> {
+                val cloud = item.cloud ?: return false
+                download(cloud)
+                true
+            }
+            else -> false
         }
-        SyncAction.DOWNLOAD_NEW -> {
-            val cloud = item.cloud ?: return false
-            download(cloud)
-            true
-        }
-        else -> false
     }
 
     fun isExecutable(item: SyncPlanItem): Boolean =
