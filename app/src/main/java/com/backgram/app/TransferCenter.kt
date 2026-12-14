@@ -82,7 +82,7 @@ fun TransferCenter(
                         }
                         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                             if (session.status == TransferStatus.FAILED || session.status == TransferStatus.PAUSED) {
-                                TextButton(onClick = { onRetry(session.id) }) { Text("Retry") }
+                                TextButton(onClick = { onRetry(session.id) }) { Text("Run in background") }
                             }
                             if (session.status == TransferStatus.RUNNING || session.status == TransferStatus.PENDING) {
                                 TextButton(onClick = { onCancel(session.id) }) { Text("Cancel") }
