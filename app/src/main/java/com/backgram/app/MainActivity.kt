@@ -316,8 +316,11 @@ private fun BackgramApp(manager: TdLibManager) {
                                     Spacer(Modifier.height(8.dp))
                                     TransferCenter(
                                         sessions = transferSessions,
-                                        onRetry = manager::retryTransfer,
-                                        onCancel = manager::cancelTransfer,
+                                        onRetry = { sessionId -> BackgroundTransferScheduler.enqueue(context, sessionId) },
+                                        onCancel = { sessionId ->
+                                            BackgroundTransferScheduler.cancel(context, sessionId)
+                                            manager.cancelTransfer(sessionId)
+                                        },
                                         onRefresh = manager::refreshTransferSessions
                                     )
                                     Spacer(Modifier.height(14.dp))
