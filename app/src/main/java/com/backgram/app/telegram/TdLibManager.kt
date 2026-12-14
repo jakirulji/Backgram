@@ -138,6 +138,7 @@ class TdLibManager(context: Context) {
     fun cancelTransfer(sessionId: String) {
         val session = transferSessionStore.get(sessionId) ?: return
         if (session.status == TransferStatus.COMPLETED || session.status == TransferStatus.CANCELLED) return
+        pausedTransfers.remove(sessionId)
         cancelledTransfers.add(sessionId)
         if (!manifestOperationRunning) {
             saveTransferSession(session.copy(status = TransferStatus.CANCELLED, lastError = "Cancelled by user."))
@@ -185,6 +186,7 @@ class TdLibManager(context: Context) {
                 saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = null))
                 mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
                 cancelledTransfers.remove(sessionId)
+                pausedTransfers.remove(sessionId)
                 uploadStagedFile()
             }
             TransferDirection.DOWNLOAD -> {
@@ -196,6 +198,7 @@ class TdLibManager(context: Context) {
                 }
                 saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = null))
                 cancelledTransfers.remove(sessionId)
+                pausedTransfers.remove(sessionId)
                 downloadCloudFile(cloudFile, uri)
             }
         }
