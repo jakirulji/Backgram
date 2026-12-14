@@ -111,13 +111,11 @@ class BackgroundTransferWorker(
                         // The worker remains foreground while TDLib performs chunk I/O.
                     }
                 }
-                if (isStopped) {
-                    manager.cancelTransfer(sessionId)
-                    throw CancellationException("Background transfer was stopped.")
-                }
             }
         } catch (cancelled: CancellationException) {
-            manager.cancelTransfer(sessionId)
+            if (!manager.isUserCancellationRequested(sessionId)) {
+                manager.pauseTransfer(sessionId)
+            }
             throw cancelled
         } catch (error: Throwable) {
             return if (runAttemptCount < 4) Result.retry() else Result.failure()
