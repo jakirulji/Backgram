@@ -18,6 +18,11 @@ class SyncBaselineStore(private val file: File) {
             ?: throw IllegalStateException("Sync baseline file is invalid.")
     }
 
+    @Synchronized fun upsert(baseline: SyncBaseline) {
+        val current = load().filterNot { it.relativePath == baseline.relativePath }
+        save(current + baseline)
+    }
+
     @Synchronized fun save(baselines: List<SyncBaseline>) {
         require(baselines.map { it.relativePath }.distinct().size == baselines.size) { "Sync baseline contains duplicate paths." }
         baselines.forEach {
