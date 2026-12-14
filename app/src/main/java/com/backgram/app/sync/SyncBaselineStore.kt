@@ -4,6 +4,8 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** Device-local record of the last content hash known to exist on both sides. */
 class SyncBaselineStore(private val file: File) {
@@ -30,8 +32,11 @@ class SyncBaselineStore(private val file: File) {
                 output.flush()
                 output.fd.sync()
             }
-            if (file.exists() && !file.delete()) throw IllegalStateException("Could not replace old sync baseline.")
-            if (!pending.renameTo(file)) throw IllegalStateException("Could not publish sync baseline.")
+            try {
+                Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(pending.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         } catch (t: Throwable) {
             pending.delete()
             throw t
