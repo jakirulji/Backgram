@@ -32,6 +32,7 @@ import com.backgram.app.sync.LocalSyncScanner
 import com.backgram.app.sync.SyncAction
 import com.backgram.app.sync.SyncBaseline
 import com.backgram.app.sync.SyncBaselineStore
+import com.backgram.app.sync.SyncActionExecutor
 import com.backgram.app.sync.SyncPlan
 import com.backgram.app.sync.SyncPlanner
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,8 @@ internal fun SyncCenter(
     cloudReady: Boolean,
     cloudFolders: List<CloudFolder>,
     cloudFiles: List<CloudFile>,
+    onUploadLocal: (com.backgram.app.sync.LocalSyncFile) -> Unit,
+    onDownloadCloud: (CloudSyncFile) -> Unit,
 ) {
     var scanning by remember { mutableStateOf(false) }
     var plan by remember { mutableStateOf<SyncPlan?>(null) }
@@ -112,6 +115,25 @@ internal fun SyncCenter(
                         Text(item.relativePath, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Text(item.action.name.replace('_', ' '), color = actionColor(item.action), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text(item.explanation, color = Color(0xFFA6B5AE), fontSize = 11.sp, lineHeight = 16.sp)
+                        when (item.action) {
+                            SyncAction.UPLOAD_NEW, SyncAction.DOWNLOAD_NEW -> {
+                                Button(
+                                    onClick = {
+                                        SyncActionExecutor.execute(item, onUploadLocal, onDownloadCloud)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (item.action == SyncAction.UPLOAD_NEW) "Queue resumable upload" else "Choose destination & download")
+                                }
+                            }
+                            SyncAction.UPLOAD_UPDATE, SyncAction.DOWNLOAD_UPDATE -> {
+                                Text(
+                                    "Update transfer is held until versioned replacement is available. Existing copies remain untouched.",
+                                    color = Color(0xFFFFC36B), fontSize = 10.sp, lineHeight = 14.sp
+                                )
+                            }
+                            else -> Unit
+                        }
                     }
                 }
                 if (result.items.size > 30) Text("Showing first 30 of " + result.items.size + " entries.", color = Color(0xFFA6B5AE), fontSize = 11.sp)
