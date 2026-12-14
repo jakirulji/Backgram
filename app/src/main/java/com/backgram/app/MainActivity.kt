@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.backgram.app.manifest.CloudFile
+import com.backgram.app.transfer.BackgroundTransferScheduler
 import com.backgram.app.telegram.TelegramAuthStep
 import com.backgram.app.telegram.TdLibManager
 
