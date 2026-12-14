@@ -30,6 +30,8 @@ import com.backgram.app.manifest.CloudFolder
 import com.backgram.app.sync.CloudSyncFile
 import com.backgram.app.sync.LocalSyncScanner
 import com.backgram.app.sync.SyncAction
+import com.backgram.app.sync.SyncBaseline
+import com.backgram.app.sync.SyncBaselineStore
 import com.backgram.app.sync.SyncPlan
 import com.backgram.app.sync.SyncPlanner
 import kotlinx.coroutines.Dispatchers
