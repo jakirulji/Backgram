@@ -71,14 +71,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private object BackgramRuntime {
-    @Volatile private var instance: TdLibManager? = null
-    fun telegram(context: android.content.Context): TdLibManager =
-        instance ?: synchronized(this) {
-            instance ?: TdLibManager(context.applicationContext).also { instance = it }
-        }
-}
-
 @Composable
 private fun BackgramApp(manager: TdLibManager) {
     val state by manager.state.collectAsState()
