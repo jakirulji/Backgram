@@ -25,6 +25,19 @@ object SyncActionExecutor {
         }
     }
 
+    /** Queue safe local-only candidates; never dispatch updates, conflicts or deletions. */
+    fun executeNewUploads(items: List<SyncPlanItem>, upload: (LocalSyncFile) -> Unit): Int {
+        var queued = 0
+        items.forEach { item ->
+            val local = item.local
+            if (item.action == SyncAction.UPLOAD_NEW && local != null) {
+                upload(local)
+                queued++
+            }
+        }
+        return queued
+    }
+
     fun isExecutable(item: SyncPlanItem): Boolean =
         (item.action == SyncAction.UPLOAD_NEW && item.local != null) ||
             (item.action == SyncAction.DOWNLOAD_NEW && item.cloud != null)
