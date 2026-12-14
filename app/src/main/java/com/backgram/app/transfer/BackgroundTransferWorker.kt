@@ -88,10 +88,21 @@ class BackgroundTransferWorker(
                 manager.retryTransfer(sessionId)
             }
 
+            var lastPausedRetryAt = System.currentTimeMillis()
+            var lastNotificationAt = 0L
             while (true) {
                 delay(1_500L)
                 manager.refreshTransferSessions()
                 session = manager.getTransferSession(sessionId) ?: return Result.failure()
+                val now = System.currentTimeMillis()
+                if (session.status == TransferStatus.PAUSED && now - lastPausedRetryAt >= 10_000L) {
+                    lastPausedRetryAt = now
+                    manager.retryTransfer(sessionId)
+                }
+                if (now - lastNotificationAt >= 30_000L) {
+                    lastNotificationAt = now
+                    setForeground(createForegroundInfo("Transferring ${session.displayName}"))
+                }
                 when (session.status) {
                     TransferStatus.COMPLETED -> return Result.success()
                     TransferStatus.CANCELLED -> return Result.failure()
