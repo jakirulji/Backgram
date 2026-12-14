@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 
 /** Enqueues a durable, network-constrained transfer that survives Activity/process recreation. */
 object BackgroundTransferScheduler {
-    private const val KEY_SESSION_ID = "transfer_session_id"
+    internal const val KEY_SESSION_ID = "transfer_session_id"
 
     fun enqueue(context: Context, sessionId: String) {
         require(sessionId.isNotBlank())
