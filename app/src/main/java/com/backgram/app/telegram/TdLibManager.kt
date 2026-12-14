@@ -565,7 +565,7 @@ class TdLibManager(context: Context) {
                 val journal = TdLibManifestJournalStore(active, chatId)
                 var current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
                 var parentFolderId: String? = null
-                val pathSegments = syncRelativePath?.replace('\\\\', '/')?.split('/')
+                val pathSegments = syncRelativePath?.replace('\\', '/')?.split('/')
                 if (pathSegments != null) {
                     require(pathSegments.size >= 1 && pathSegments.none { it.isBlank() || it == "." || it == ".." }) {
                         "Sync upload path is invalid."
