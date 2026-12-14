@@ -1,6 +1,8 @@
 package com.backgram.app
 
 import android.os.Environment
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,8 @@ internal fun SyncCenter(
     var scanning by remember { mutableStateOf(false) }
     var plan by remember { mutableStateOf<SyncPlan?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val baselineStore = remember(context) { SyncBaselineStore(File(context.filesDir, "backgram-sync-baselines.json")) }
     val scope = rememberCoroutineScope()
 
     Surface(color = Color(0xFF1A2521), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -66,7 +70,16 @@ internal fun SyncCenter(
                                 val cloud = cloudFiles.map { file ->
                                     CloudSyncFile(SyncPlanner.cloudRelativePath(file, cloudFolders), file)
                                 }
-                                SyncPlanner.plan(local, cloud)
+                                val previous = baselineStore.load()
+                                val result = SyncPlanner.plan(local, cloud, previous)
+                                val matched = result.items.mapNotNull { item ->
+                                    if (item.action == SyncAction.IN_SYNC && item.cloud != null) SyncBaseline(item.relativePath, item.cloud.file.id, item.cloud.file.sha256) else null
+                                }
+                                if (matched.isNotEmpty()) {
+                                    val unchanged = previous.filter { old -> matched.none { it.relativePath == old.relativePath } }
+                                    baselineStore.save(unchanged + matched)
+                                }
+                                result
                             }
                         } catch (t: Throwable) {
                             error = t.message ?: "Sync analysis failed."
