@@ -559,16 +559,47 @@ class TdLibManager(context: Context) {
                 }
 
                 val now = System.currentTimeMillis()
-                val cloudFile = CloudFile(
-                    id = staged.id, parentFolderId = null, name = staged.displayName,
-                    mimeType = staged.mimeType, sizeBytes = staged.sizeBytes, sha256 = staged.sha256,
-                    modifiedAtEpochMillis = now, chunks = uploadedChunks.sortedBy { it.index }
-                )
                 val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
                 val base = snapshots.recover().snapshot?.manifest
                     ?: throw IllegalStateException("Initialize or restore the cloud catalogue first.")
                 val journal = TdLibManifestJournalStore(active, chatId)
-                val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+                var current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+                var parentFolderId: String? = null
+                val pathSegments = syncRelativePath?.replace('\\\\', '/')?.split('/')
+                if (pathSegments != null) {
+                    require(pathSegments.size >= 1 && pathSegments.none { it.isBlank() || it == "." || it == ".." }) {
+                        "Sync upload path is invalid."
+                    }
+                    require(pathSegments.last().equals(staged.displayName, ignoreCase = false)) {
+                        "Sync upload path does not match the staged filename."
+                    }
+                    pathSegments.dropLast(1).forEach { segment ->
+                        val existingFolder = current.folders.firstOrNull {
+                            it.parentFolderId == parentFolderId && it.name.equals(segment, ignoreCase = true)
+                        }
+                        if (existingFolder != null) {
+                            parentFolderId = existingFolder.id
+                        } else {
+                            val folder = CloudFolder(UUID.randomUUID().toString(), parentFolderId, segment, now, now)
+                            journal.append(ManifestJournalEntry(
+                                entryId = UUID.randomUUID().toString(),
+                                baseRevision = current.revision,
+                                revision = current.revision + 1L,
+                                createdAtEpochMillis = now,
+                                operation = JournalOperationType.UPSERT_FOLDER,
+                                targetId = folder.id,
+                                folder = folder
+                            ))
+                            current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+                            parentFolderId = folder.id
+                        }
+                    }
+                }
+                val cloudFile = CloudFile(
+                    id = staged.id, parentFolderId = parentFolderId, name = staged.displayName,
+                    mimeType = staged.mimeType, sizeBytes = staged.sizeBytes, sha256 = staged.sha256,
+                    modifiedAtEpochMillis = now, chunks = uploadedChunks.sortedBy { it.index }
+                )
                 val existing = current.files.firstOrNull { it.id == cloudFile.id }
                 if (existing == null) {
                     val entry = ManifestJournalEntry(
@@ -685,7 +716,7 @@ class TdLibManager(context: Context) {
     }
 
     /** Downloads every Telegram chunk, verifies each part and the whole file, then writes the destination. */
-    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri, syncRelativePath: String? = null) {
+    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri) {
         runManifestOperation("Downloading " + cloudFile.name + "…") { active, chatId ->
             require(cloudFile.chunks.isNotEmpty() || cloudFile.sizeBytes == 0L) {
                 "Cloud file has no downloadable chunks."
@@ -805,7 +836,6 @@ class TdLibManager(context: Context) {
                     }
                 }
                 transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
-                saveVerifiedSyncBaseline(syncRelativePath, cloudFile)
                 mutableManifestState.value.copy(
                     isWorking = false,
                     message = "Downloaded and SHA-256 verified: " + cloudFile.name
