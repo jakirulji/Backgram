@@ -454,12 +454,11 @@ class TdLibManager(context: Context) {
             }
             require(session.status != TransferStatus.CANCELLED) { "This transfer was cancelled. Stage the file again to start a new upload." }
             session = transferSessionStore.save(session.copy(status = TransferStatus.RUNNING, lastError = null))
-            // The worker monitors this live transfer and resumes it if Android kills the app process.
-            BackgroundTransferScheduler.enqueue(app, session.id)
-
             val uploadedChunks = mutableListOf<CloudChunk>()
             val temporaryParts = mutableListOf<File>()
             try {
+                // The worker monitors this live transfer and resumes it if Android kills the app process.
+                BackgroundTransferScheduler.enqueue(app, session.id)
                 // Recover Telegram messages accepted by Telegram just before the app/process died,
                 // but whose message IDs were not yet persisted in the local transfer journal.
                 val orphanedMessages = if (previousSession != null &&
@@ -699,9 +698,9 @@ class TdLibManager(context: Context) {
                 status = TransferStatus.RUNNING,
                 lastError = null
             ))
-            // Keep a durable worker alive to resume the download after process recreation.
-            BackgroundTransferScheduler.enqueue(app, session.id)
             try {
+                // Keep a durable worker alive to resume the download after process recreation.
+                BackgroundTransferScheduler.enqueue(app, session.id)
                 java.io.RandomAccessFile(assembled, "rw").use { output ->
                     ordered.forEach { chunk ->
                         ensureTransferNotCancelled(session.id)
