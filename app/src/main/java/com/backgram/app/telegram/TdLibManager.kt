@@ -24,6 +24,9 @@ import com.backgram.app.transfer.TransferDirection
 import com.backgram.app.transfer.TransferStatus
 import com.backgram.app.transfer.TransferChunkSession
 import com.backgram.app.transfer.TransferChunkStatus
+import com.backgram.app.sync.LocalSyncFile
+import com.backgram.app.sync.SyncBaseline
+import com.backgram.app.sync.SyncBaselineStore
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -391,6 +394,38 @@ class TdLibManager(context: Context) {
         }.apply { name = "Backgram-FileStaging"; isDaemon = true }.start()
     }
 
+    /**
+     * Stages a scanned local file and starts the existing resumable Telegram upload pipeline.
+     * The original file is read-only; the transfer layer works from its private staged copy.
+     */
+    fun stageAndUploadSyncFile(local: LocalSyncFile) {
+        if (mutableState.value.step != TelegramAuthStep.READY || mutableCloudGroup.value.chatId == null) {
+            mutableLocalFileState.value = LocalFileUiState(error = "Connect Telegram and prepare the Backgram Cloud group first.")
+            return
+        }
+        if (mutableLocalFileState.value.isWorking) return
+        mutableLocalFileState.value = LocalFileUiState(isWorking = true)
+        Thread {
+            try {
+                val staged = LocalFileStager(
+                    app.contentResolver,
+                    File(app.filesDir, "backgram-staging")
+                ).stage(Uri.fromFile(File(local.absolutePath)))
+                mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
+                uploadStagedFile(local.relativePath)
+            } catch (t: Throwable) {
+                mutableLocalFileState.value = LocalFileUiState(error = t.message ?: "Could not stage the local sync candidate.")
+            }
+        }.apply { name = "Backgram-SyncUploadStage"; isDaemon = true }.start()
+    }
+
+    private fun saveVerifiedSyncBaseline(relativePath: String?, cloudFile: CloudFile) {
+        if (relativePath.isNullOrBlank()) return
+        SyncBaselineStore(File(app.filesDir, "backgram-sync-baselines.json")).upsert(
+            SyncBaseline(relativePath, cloudFile.id, cloudFile.sha256)
+        )
+    }
+
     fun clearStagedFile() {
         mutableLocalFileState.value.stagedFile?.let { staged ->
             val resumable = transferSessionStore.get(staged.id)?.let { !it.isFinished } == true
@@ -401,7 +436,7 @@ class TdLibManager(context: Context) {
 
 
     /** Uploads a staged file as verified Telegram document chunks, then commits one logical file record. */
-    fun uploadStagedFile() {
+    fun uploadStagedFile(syncRelativePath: String? = null) {
         val staged = mutableLocalFileState.value.stagedFile
         if (staged == null) {
             mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "Choose and stage a file first.")
@@ -550,6 +585,7 @@ class TdLibManager(context: Context) {
                 val events = journal.readAll()
                 val updated = ManifestJournalReplayer.replay(base, events).manifest
                 transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
+                saveVerifiedSyncBaseline(syncRelativePath, cloudFile)
                 CloudManifestUiState(
                     revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
                     files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
@@ -649,7 +685,7 @@ class TdLibManager(context: Context) {
     }
 
     /** Downloads every Telegram chunk, verifies each part and the whole file, then writes the destination. */
-    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri) {
+    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri, syncRelativePath: String? = null) {
         runManifestOperation("Downloading " + cloudFile.name + "…") { active, chatId ->
             require(cloudFile.chunks.isNotEmpty() || cloudFile.sizeBytes == 0L) {
                 "Cloud file has no downloadable chunks."
@@ -769,6 +805,7 @@ class TdLibManager(context: Context) {
                     }
                 }
                 transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
+                saveVerifiedSyncBaseline(syncRelativePath, cloudFile)
                 mutableManifestState.value.copy(
                     isWorking = false,
                     message = "Downloaded and SHA-256 verified: " + cloudFile.name
