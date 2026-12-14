@@ -73,7 +73,10 @@ APK builds are manual-only via GitHub Actions `workflow_dispatch`. Commits do no
 - [ ] Local file browsing through SAF/MediaStore
 - [ ] Virtual folder tree UI
 - [ ] Room database integration
-- [ ] Two-way sync engine and conflict handling
+- [x] Two-way sync inventory, SHA-256 comparison, path reconciliation, and safe conflict classification
+- [ ] Apply sync actions (resumable local-to-cloud uploads and cloud-to-local downloads)
+- [ ] Persist shared baseline after successful transfer on both sides
+- [ ] Conflict-resolution UI and safe tombstone propagation
 - [x] WorkManager transfer queue and foreground transfer UX (CI-compiled; physical-device validation pending)
 - [ ] Restore catalogue on a second device using the same Telegram account
 
@@ -213,3 +216,15 @@ Added `TdLibManifestJournalStore`, an initial Telegram message-backed implementa
 - [x] Added folder rename using the same path/name validation and no-overwrite behavior as file rename.
 
 **Remaining caveats:** Trash is indexed in app-private SharedPreferences, not a database; it is durable across ordinary app restarts but not designed for external edits to hidden trash paths. Restore is currently Restore All rather than individual restore. Permanent deletion is recursive and irreversible after explicit confirmation. Large copies have no progress/cancel UI; a force-stop during copy can leave hidden .backgram-copy-* staging data. No physical-device testing or APK build has been performed.
+
+
+## Two-way sync analysis milestone (2026-12-14)
+
+- Added a bounded-memory local inventory scanner with SHA-256 hashing, canonical-root checks, symlink exclusion, Backgram staging/trash exclusion, and Android/data + Android/obb exclusion.
+- Added cloud virtual-path reconstruction from folder parent IDs and a deterministic reconciliation planner.
+- Classifies local-only uploads, cloud-only downloads, one-sided changes (when a common baseline exists), simultaneous changes, duplicate cloud paths, changed cloud identity, and missing-side cases.
+- Missing files are never interpreted as delete commands. Conflicts and missing-side cases remain review-only.
+- Added an atomic device-local baseline store and unit tests for baseline persistence and reconciliation classification.
+- Added a Sync Center preview panel to analyze the current shared-storage root against the restored Telegram catalogue.
+
+**Important boundary:** this milestone is the analysis/reconciliation layer only. It does not yet execute the upload/download plan, persist a new baseline after successful transfer, or propagate deletes. Automatic apply remains disabled until the existing transfer APIs are safely adapted for stable cloud IDs, folder destinations, and crash-safe baseline commits. First-run same-path files with different hashes are deliberately flagged as conflicts. Physical-device scan performance and SAF/Android storage behavior still require testing.
