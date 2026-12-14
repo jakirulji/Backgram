@@ -138,7 +138,7 @@ internal fun SyncCenter(
                 }
                 if (result.items.size > 30) Text("Showing first 30 of " + result.items.size + " entries.", color = Color(0xFFA6B5AE), fontSize = 11.sp)
                 Text(
-                    "This stage is a safe change-analysis preview. It does not upload, overwrite, or delete files yet. First-run files with the same path but different hashes are flagged for review because no shared baseline exists.",
+                    "Only new, one-sided files can be queued into resumable transfers. Changed existing files, conflicts, and missing-side cases remain untouched for manual review; no automatic overwrite or deletion occurs.",
                     color = Color(0xFFFFC36B), fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
