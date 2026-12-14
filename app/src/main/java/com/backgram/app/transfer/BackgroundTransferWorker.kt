@@ -66,20 +66,38 @@ class BackgroundTransferWorker(
 
             val auth = withTimeoutOrNull(120_000L) {
                 manager.state.first { it.step == TelegramAuthStep.READY || it.step == TelegramAuthStep.ERROR }
-            } ?: return Result.retry()
-            if (auth.step != TelegramAuthStep.READY) return Result.failure()
+            } ?: run {
+                pauseForRetry(manager, sessionId)
+                return Result.retry()
+            }
+            if (auth.step != TelegramAuthStep.READY) {
+                pauseForRetry(manager, sessionId)
+                return Result.failure()
+            }
 
             val group = withTimeoutOrNull(90_000L) {
                 manager.cloudGroupState.first { it.chatId != null || it.error != null }
-            } ?: return Result.retry()
-            if (group.chatId == null) return Result.retry()
+            } ?: run {
+                pauseForRetry(manager, sessionId)
+                return Result.retry()
+            }
+            if (group.chatId == null) {
+                pauseForRetry(manager, sessionId)
+                return Result.failure()
+            }
 
             // A fresh worker process must restore the cloud catalogue before retrying downloads.
             manager.restoreOrInitializeCloudManifest()
             val catalogue = withTimeoutOrNull(180_000L) {
                 manager.manifestState.first { !it.isWorking && (it.revision != null || it.error != null) }
-            } ?: return Result.retry()
-            if (catalogue.revision == null) return Result.retry()
+            } ?: run {
+                pauseForRetry(manager, sessionId)
+                return Result.retry()
+            }
+            if (catalogue.revision == null) {
+                pauseForRetry(manager, sessionId)
+                return Result.retry()
+            }
 
             var session = manager.getTransferSession(sessionId) ?: return Result.failure()
             if (session.status == TransferStatus.COMPLETED) return Result.success()
@@ -118,7 +136,14 @@ class BackgroundTransferWorker(
             }
             throw cancelled
         } catch (error: Throwable) {
+            pauseForRetry(manager, sessionId)
             return if (runAttemptCount < 4) Result.retry() else Result.failure()
+        }
+    }
+
+    private fun pauseForRetry(manager: com.backgram.app.telegram.TdLibManager, sessionId: String) {
+        if (!manager.isUserCancellationRequested(sessionId)) {
+            manager.pauseTransfer(sessionId)
         }
     }
 
