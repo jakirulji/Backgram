@@ -129,6 +129,10 @@ class TdLibManager(context: Context) {
         mutableTransferSessions.value = runCatching { transferSessionStore.all() }.getOrDefault(emptyList())
     }
 
+    /** Reads the durable transfer record directly, including updates made by a worker. */
+    fun getTransferSession(sessionId: String): TransferSession? =
+        runCatching { transferSessionStore.get(sessionId) }.getOrNull()
+
     fun cancelTransfer(sessionId: String) {
         val session = transferSessionStore.get(sessionId) ?: return
         if (session.status == TransferStatus.COMPLETED || session.status == TransferStatus.CANCELLED) return
