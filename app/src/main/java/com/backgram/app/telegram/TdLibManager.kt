@@ -15,6 +15,7 @@ import com.backgram.app.manifest.ManifestJournalReplayer
 import com.backgram.app.manifest.TdLibManifestJournalStore
 import com.backgram.app.manifest.SnapshotRecoveryCoordinator
 import com.backgram.app.manifest.TdLibSnapshotStore
+import com.backgram.app.transfer.BackgroundTransferScheduler
 import com.backgram.app.transfer.LocalFileStager
 import com.backgram.app.transfer.StagedLocalFile
 import com.backgram.app.transfer.TransferSession
@@ -435,6 +436,8 @@ class TdLibManager(context: Context) {
             }
             require(session.status != TransferStatus.CANCELLED) { "This transfer was cancelled. Stage the file again to start a new upload." }
             session = transferSessionStore.save(session.copy(status = TransferStatus.RUNNING, lastError = null))
+            // The worker monitors this live transfer and resumes it if Android kills the app process.
+            BackgroundTransferScheduler.enqueue(app, session.id)
 
             val uploadedChunks = mutableListOf<CloudChunk>()
             val temporaryParts = mutableListOf<File>()
@@ -668,6 +671,8 @@ class TdLibManager(context: Context) {
                 status = TransferStatus.RUNNING,
                 lastError = null
             ))
+            // Keep a durable worker alive to resume the download after process recreation.
+            BackgroundTransferScheduler.enqueue(app, session.id)
             try {
                 java.io.RandomAccessFile(assembled, "rw").use { output ->
                     ordered.forEach { chunk ->
