@@ -53,6 +53,7 @@ data class TransferSession(
     val replaceCloudFileId: String? = null,
     val replacementTargetRelativePath: String? = null,
     val replaceLocalVersion: Boolean = false,
+    val expectedLocalSha256ForReplacement: String? = null,
 ) {
     init {
         require(id.isNotBlank() && id.matches(Regex("[A-Za-z0-9_-]{1,100}")))
