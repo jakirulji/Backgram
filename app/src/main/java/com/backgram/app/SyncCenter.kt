@@ -33,6 +33,7 @@ import com.backgram.app.sync.SyncAction
 import com.backgram.app.sync.SyncBaseline
 import com.backgram.app.sync.SyncBaselineStore
 import com.backgram.app.sync.SyncActionExecutor
+import com.backgram.app.sync.SyncConflictResolver
 import com.backgram.app.sync.SyncPlan
 import com.backgram.app.sync.SyncPlanner
 import kotlinx.coroutines.Dispatchers
@@ -180,6 +181,63 @@ internal fun SyncCenter(
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("Download to original folder") }
                             }
+                            SyncAction.CONFLICT -> {
+                                val local = item.local
+                                val cloud = item.cloud
+                                Text(
+                                    "Choose a non-destructive resolution. Backgram saves a separately named copy; neither original is overwritten or deleted.",
+                                    color = Color(0xFFFFC36B), fontSize = 10.sp, lineHeight = 14.sp
+                                )
+                                if (local != null && cloud != null) {
+                                    Button(onClick = {
+                                        try {
+                                            SyncConflictResolver.keepLocalAsSeparateCloudCopy(local, onUploadLocal)
+                                            queuedUploads++
+                                        } catch (t: Throwable) {
+                                            error = t.message ?: "Could not preserve the device copy."
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Keep device copy + save cloud copy separately")
+                                    }
+                                    Button(onClick = {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    SyncConflictResolver.keepCloudAsSeparateDeviceCopy(
+                                                        cloud, Environment.getExternalStorageDirectory(), onDownloadCloud
+                                                    )
+                                                }
+                                                queuedDownloads++
+                                            } catch (t: Throwable) {
+                                                error = t.message ?: "Could not preserve the cloud copy."
+                                            }
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Keep cloud copy + save device copy separately")
+                                    }
+                                    Button(onClick = {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    SyncConflictResolver.keepCloudAsSeparateDeviceCopy(
+                                                        cloud, Environment.getExternalStorageDirectory(), onDownloadCloud
+                                                    )
+                                                }
+                                                SyncConflictResolver.keepLocalAsSeparateCloudCopy(local, onUploadLocal)
+                                                queuedDownloads++
+                                                queuedUploads++
+                                            } catch (t: Throwable) {
+                                                error = t.message ?: "Could not preserve both conflict copies."
+                                            }
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Keep both copies")
+                                    }
+                                } else {
+                                    Text("This is a missing-side or duplicate-cloud-path case. Restore or inspect the missing item manually; no automatic action is offered.",
+                                        color = Color(0xFFFFC36B), fontSize = 10.sp)
+                                }
+                            }
                             SyncAction.UPLOAD_UPDATE, SyncAction.DOWNLOAD_UPDATE -> {
                                 Text(
                                     "Update transfer is held until versioned replacement is available. Existing copies remain untouched.",
@@ -192,7 +250,7 @@ internal fun SyncCenter(
                 }
                 if (result.items.size > 30) Text("Showing first 30 of " + result.items.size + " entries.", color = Color(0xFFA6B5AE), fontSize = 11.sp)
                 Text(
-                    "Only new, one-sided files can be queued into resumable transfers. Existing-file updates, conflicts and missing-side cases remain untouched. Downloads never overwrite an existing device item.",
+                    "Only new, one-sided files can be queued into resumable transfers. Conflict actions create separately named copies. Existing-file updates and missing-side cases remain untouched. Downloads never overwrite an existing device item.",
                     color = Color(0xFFFFC36B), fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
