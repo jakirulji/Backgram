@@ -48,6 +48,7 @@ internal fun SyncCenter(
     cloudFiles: List<CloudFile>,
     onUploadLocal: (com.backgram.app.sync.LocalSyncFile) -> Unit,
     onReplaceCloudVersion: (com.backgram.app.sync.LocalSyncFile, CloudSyncFile) -> Unit,
+    onReplaceDeviceVersion: (CloudSyncFile, File) -> Unit,
     onDownloadCloud: (CloudSyncFile, File) -> Unit,
 ) {
     var scanning by remember { mutableStateOf(false) }
@@ -263,18 +264,29 @@ internal fun SyncCenter(
                             }
                             SyncAction.DOWNLOAD_UPDATE -> {
                                 Text(
-                                    "The cloud copy changed. It remains untouched until the device-side version replacement flow can stage, verify and atomically promote a download. Use a separate copy for now.",
+                                    "The cloud copy changed. Replace the device copy only after the complete download passes SHA-256 verification. The previous device file is retained as a version backup.",
                                     color = Color(0xFFFFC36B), fontSize = 10.sp, lineHeight = 14.sp
                                 )
+                                val local = item.local
                                 item.cloud?.let { cloud ->
+                                    if (local != null) {
+                                        Button(onClick = {
+                                            try {
+                                                onReplaceDeviceVersion(cloud, File(local.absolutePath))
+                                                queuedDownloads++
+                                            } catch (t: Throwable) {
+                                                error = t.message ?: "Could not queue local version replacement."
+                                            }
+                                        }, modifier = Modifier.fillMaxWidth()) {
+                                            Text("Replace device version (keep old version)")
+                                        }
+                                    }
                                     Button(onClick = {
                                         scope.launch {
                                             try {
-                                                val queued = withContext(Dispatchers.IO) {
-                                                    SyncConflictResolver.keepCloudAsSeparateDeviceCopy(
-                                                        cloud, Environment.getExternalStorageDirectory(), onDownloadCloud
-                                                    )
-                                                }
+                                                SyncConflictResolver.keepCloudAsSeparateDeviceCopy(
+                                                    cloud, Environment.getExternalStorageDirectory(), onDownloadCloud
+                                                )
                                                 queuedDownloads++
                                             } catch (t: Throwable) {
                                                 error = t.message ?: "Could not save cloud version separately."
@@ -291,7 +303,7 @@ internal fun SyncCenter(
                 }
                 if (result.items.size > 30) Text("Showing first 30 of " + result.items.size + " entries.", color = Color(0xFFA6B5AE), fontSize = 11.sp)
                 Text(
-                    "New files use resumable transfers. Local changes can replace the cloud version only after a verified upload, with the previous cloud copy preserved in Backgram Versions. Cloud-side updates are saved as separate device copies until atomic device replacement is enabled. Missing-side cases never trigger deletion.",
+                    "New files use resumable transfers. Local changes can replace the cloud version only after a verified upload, with the previous cloud copy preserved in Backgram Versions. Cloud-side updates can replace the device copy after SHA-256 verification; the previous device version is retained. Missing-side cases never trigger deletion.",
                     color = Color(0xFFFFC36B), fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
