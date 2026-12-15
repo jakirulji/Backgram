@@ -114,7 +114,9 @@ object VersionedReplacementEngine {
         expectedSha256: String,
         now: Long,
     ): File {
-        require(destination.isFile) { "The current device file is missing." }
+        require(destination.isFile || File(destination.parentFile, "${destination.name}.backgram-version-$now").isFile) {
+            "The current device file and its version backup are both missing."
+        }
         require(verifiedTemporaryFile.isFile && verifiedTemporaryFile != destination) {
             "The downloaded replacement temporary file is missing."
         }
