@@ -8,7 +8,7 @@ import java.io.File
  */
 object SyncConflictResolver {
     fun alternateRelativePath(relativePath: String, label: String): String {
-        val normalized = relativePath.replace('\\\\', '/')
+        val normalized = relativePath.replace('\\', '/')
         require(normalized.isNotBlank() && !normalized.startsWith('/') &&
             normalized.split('/').none { it.isBlank() || it == "." || it == ".." }) {
             "Conflict path must be a safe relative file path."
