@@ -61,4 +61,24 @@ class PersistentSyncUploadQueueTest {
         assertTrue(queue.remove(item.id))
         assertEquals(0, queue.all().size)
     }
+    @Test fun persistsVersionReplacementTargetAndCanonicalPath() {
+        val file = Files.createTempDirectory("sync-queue").resolve("queue.json").toFile()
+        val queue = PersistentSyncUploadQueue(file)
+        val item = queue.enqueue(candidate(".backgram-pending-123/a.txt"), "cloud-old-id", "docs/a.txt")
+        val restored = PersistentSyncUploadQueue(file).nextPending()
+        assertEquals("cloud-old-id", restored?.replaceCloudFileId)
+        assertEquals("docs/a.txt", restored?.replacementTargetRelativePath)
+        assertEquals(item.id, restored?.id)
+    }
+
+    @Test fun doesNotDeduplicateDifferentReplacementTargets() {
+        val file = Files.createTempDirectory("sync-queue").resolve("queue.json").toFile()
+        val queue = PersistentSyncUploadQueue(file)
+        val local = candidate(".backgram-pending-123/a.txt")
+        val first = queue.enqueue(local, "cloud-old-id", "docs/a.txt")
+        val second = queue.enqueue(local, "cloud-other-id", "docs/a.txt")
+        assertTrue(first.id != second.id)
+        assertEquals(2, queue.all().size)
+    }
+
 }
