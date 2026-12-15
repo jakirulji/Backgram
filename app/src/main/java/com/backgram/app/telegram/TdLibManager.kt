@@ -990,14 +990,23 @@ class TdLibManager(context: Context) {
                 ?: throw IllegalStateException("Initialize or restore the cloud catalogue first.")
             val journal = TdLibManifestJournalStore(active, chatId)
             val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
-            require(current.files.any { it.id == replacement.id }) {
-                "The replacement upload must be present in the current manifest before promotion."
-            }
-            require(current.files.first { it.id == replacement.id }.sha256.equals(replacement.sha256, true)) {
+            val uploaded = current.files.singleOrNull { it.id == replacement.id }
+                ?: throw IllegalStateException("The replacement upload must be present in the current manifest before promotion.")
+            require(uploaded.sha256.equals(replacement.sha256, true) &&
+                uploaded.sizeBytes == replacement.sizeBytes && uploaded.chunks == replacement.chunks) {
                 "Replacement upload metadata does not match the verified cloud record."
             }
+            val old = current.files.singleOrNull { it.id == oldFileId }
+                ?: throw IllegalStateException("The current cloud version no longer exists.")
+            // The replacement may be uploaded under a temporary virtual path first.
+            // Promotion changes only its manifest location; the verified Telegram chunks are reused.
+            val canonicalReplacement = uploaded.copy(
+                parentFolderId = old.parentFolderId,
+                name = old.name,
+                modifiedAtEpochMillis = System.currentTimeMillis()
+            )
             val plan = com.backgram.app.sync.VersionedReplacementEngine.planCloudReplacement(
-                current, oldFileId, replacement, System.currentTimeMillis()
+                current, oldFileId, canonicalReplacement, System.currentTimeMillis()
             )
             plan.entries.forEach(journal::append)
             val events = journal.readAll()
