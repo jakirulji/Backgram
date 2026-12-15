@@ -291,7 +291,7 @@ internal fun SyncCenter(
                 }
                 if (result.items.size > 30) Text("Showing first 30 of " + result.items.size + " entries.", color = Color(0xFFA6B5AE), fontSize = 11.sp)
                 Text(
-                    "Only new, one-sided files can be queued into resumable transfers. Conflict actions create separately named copies. Existing-file updates and missing-side cases remain untouched. Downloads never overwrite an existing device item.",
+                    "New files use resumable transfers. Local changes can replace the cloud version only after a verified upload, with the previous cloud copy preserved in Backgram Versions. Cloud-side updates are saved as separate device copies until atomic device replacement is enabled. Missing-side cases never trigger deletion.",
                     color = Color(0xFFFFC36B), fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
