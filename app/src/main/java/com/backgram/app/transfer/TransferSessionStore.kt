@@ -62,6 +62,11 @@ data class TransferSession(
         require(localPath.isNotBlank())
         require(sizeBytes >= 0L)
         require(fileSha256.matches(Regex("[a-fA-F0-9]{64}")))
+        if (replaceLocalVersion) {
+            require(expectedLocalSha256ForReplacement?.matches(Regex("(?i)[a-f0-9]{64}")) == true) {
+                "A local version replacement must retain the analysed original SHA-256."
+            }
+        }
         require(createdAtEpochMs > 0L && updatedAtEpochMs >= createdAtEpochMs)
         var offset = 0L
         chunks.forEachIndexed { index, chunk ->
