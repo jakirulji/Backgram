@@ -18,8 +18,9 @@ class VersionedReplacementEngineTest {
     @Test fun cloudReplacementArchivesOldChunksAndPromotesNewIdentity() {
         val current = manifest()
         val replacement = CloudFile("new-id", "docs", "notes.txt", "text/plain", 0L, emptySha, 3L, emptyList())
+        var entryNumber = 0
         val plan = VersionedReplacementEngine.planCloudReplacement(
-            current, "old-id", replacement, 100L, entryId = { "e${itCounter++}" }, folderId = { "versions" }
+            current, "old-id", replacement, 100L, entryId = { "e${entryNumber++}" }, folderId = { "versions" }
         )
         val updated = ManifestJournalReplayer.replay(current, plan.entries).manifest
         assertEquals(4L, updated.revision)
@@ -35,7 +36,6 @@ class VersionedReplacementEngineTest {
         try {
             val destination = File(directory, "notes.txt").apply { writeText("old") }
             val replacement = File(directory, ".notes.pending").apply { writeText("new") }
-            val hash = "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6a8c8c7f8c7f7f4f7f8f7f7f7f7f"
             // Calculate the expected digest in-test to avoid a fixture tied to implementation internals.
             val expected = java.security.MessageDigest.getInstance("SHA-256")
                 .digest("new".toByteArray()).joinToString("") { "%02x".format(it) }
@@ -74,5 +74,4 @@ class VersionedReplacementEngineTest {
         } finally { directory.deleteRecursively() }
     }
 
-    companion object { private var itCounter = 0 }
 }
