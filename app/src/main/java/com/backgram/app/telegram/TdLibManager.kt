@@ -494,7 +494,7 @@ class TdLibManager(context: Context) {
             mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "Choose and stage a file first.")
             return
         }
-        runManifestOperation("Uploading " + staged.displayName + " to Telegram…") { active, chatId ->
+        runManifestOperation("Uploading " + staged.displayName + " to Telegram…", allowSyncUploadReservation = syncQueueItemId != null) { active, chatId ->
             val source = File(staged.localPath)
             require(source.isFile && source.length() == staged.sizeBytes) { "The staged file is missing or has changed." }
             val digest = MessageDigest.getInstance("SHA-256")
@@ -1063,7 +1063,7 @@ class TdLibManager(context: Context) {
         }
     }
 
-    private fun runManifestOperation(label: String, operation: (Client, Long) -> CloudManifestUiState) {
+    private fun runManifestOperation(label: String, allowSyncUploadReservation: Boolean = false, operation: (Client, Long) -> CloudManifestUiState) {
         val chatId = mutableCloudGroup.value.chatId
         val active = client
         if (mutableState.value.step != TelegramAuthStep.READY || chatId == null || active == null) {
@@ -1071,7 +1071,7 @@ class TdLibManager(context: Context) {
             return
         }
         synchronized(this) {
-            if (manifestOperationRunning) return
+            if (manifestOperationRunning || (syncUploadStarting && !allowSyncUploadReservation)) return
             manifestOperationRunning = true
         }
         mutableManifestState.value = mutableManifestState.value.copy(isWorking = true, message = label, error = null)
