@@ -713,9 +713,10 @@ class TdLibManager(context: Context) {
                     val uploadedRecord = current.files.singleOrNull { it.id == cloudFile.id }
                         ?: throw IllegalStateException("The verified replacement upload is missing from the cloud catalogue.")
                     val normalizedTarget = targetPath.replace('\\', '/').trim('/')
-                    val temporaryPath = pathSegments?.joinToString("/")
+                    val replacementSegments = pathSegments
                         ?: throw IllegalStateException("Versioned replacement upload path is missing.")
-                    require(pathSegments.size == 2 && pathSegments.first().startsWith(".backgram-pending-")) {
+                    val temporaryPath = replacementSegments.joinToString("/")
+                    require(replacementSegments.size == 2 && replacementSegments.first().startsWith(".backgram-pending-")) {
                         "Versioned replacement upload did not use an isolated temporary cloud folder."
                     }
                     val actualOldPath = SyncPlanner.cloudRelativePath(oldCloudFile, current.folders)
