@@ -79,6 +79,8 @@ internal fun SyncCenter(
                                 val local = LocalSyncScanner.scan(root)
                                 val cloud = cloudFiles.map { file ->
                                     CloudSyncFile(SyncPlanner.cloudRelativePath(file, cloudFolders), file)
+                                }.filterNot { candidate ->
+                                    candidate.relativePath.substringBefore('/').startsWith(".backgram-pending-")
                                 }
                                 val previous = baselineStore.load()
                                 val result = SyncPlanner.plan(local, cloud, previous)
