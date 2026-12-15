@@ -52,6 +52,7 @@ data class TransferSession(
     val syncQueueItemId: String? = null,
     val replaceCloudFileId: String? = null,
     val replacementTargetRelativePath: String? = null,
+    val replaceLocalVersion: Boolean = false,
 ) {
     init {
         require(id.isNotBlank() && id.matches(Regex("[A-Za-z0-9_-]{1,100}")))
