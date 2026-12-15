@@ -60,6 +60,23 @@ class VersionedReplacementEngineTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun refusesToReplaceDeviceFileChangedAfterAnalysis() {
+        val directory = Files.createTempDirectory("version-replacement-stale-local").toFile()
+        try {
+            val destination = File(directory, "notes.txt").apply { writeText("newer local edit") }
+            val replacement = File(directory, ".notes.pending").apply { writeText("cloud version") }
+            val cloudHash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("cloud version".toByteArray()).joinToString("") { "%02x".format(it) }
+            val staleHash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("old analysed content".toByteArray()).joinToString("") { "%02x".format(it) }
+            assertThrows(IllegalArgumentException::class.java) {
+                VersionedReplacementEngine.replaceLocalFile(destination, replacement, cloudHash, 123L, staleHash)
+            }
+            assertEquals("newer local edit", destination.readText())
+            assertEquals("cloud version", replacement.readText())
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun refusesToOverwriteAnExistingVersionBackup() {
         val directory = Files.createTempDirectory("version-replacement").toFile()
         try {
