@@ -75,4 +75,36 @@ class VersionedReplacementEngineTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun resumesPromotionWhenPreviousFileWasAlreadyMovedToVersionBackup() {
+        val directory = Files.createTempDirectory("version-replacement-recovery").toFile()
+        try {
+            val destination = File(directory, "notes.txt")
+            val version = File(directory, "notes.txt.backgram-version-123").apply { writeText("old") }
+            val replacement = File(directory, ".notes.pending").apply { writeText("new") }
+            val expected = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("new".toByteArray()).joinToString("") { "%02x".format(it) }
+            val recovered = VersionedReplacementEngine.replaceLocalFile(destination, replacement, expected, 123L)
+            assertEquals(version, recovered)
+            assertEquals("old", version.readText())
+            assertEquals("new", destination.readText())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun repeatedPromotionAfterSuccessfulRenameIsIdempotent() {
+        val directory = Files.createTempDirectory("version-replacement-idempotent").toFile()
+        try {
+            val destination = File(directory, "notes.txt").apply { writeText("old") }
+            val replacement = File(directory, ".notes.pending").apply { writeText("new") }
+            val expected = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("new".toByteArray()).joinToString("") { "%02x".format(it) }
+            val first = VersionedReplacementEngine.replaceLocalFile(destination, replacement, expected, 123L)
+            val retryTemp = File(directory, ".notes.retry").apply { writeText("new") }
+            val second = VersionedReplacementEngine.replaceLocalFile(destination, retryTemp, expected, 123L)
+            assertEquals(first, second)
+            assertEquals("old", second.readText())
+            assertEquals("new", destination.readText())
+            assertFalse(retryTemp.exists())
+        } finally { directory.deleteRecursively() }
+    }
+
 }
