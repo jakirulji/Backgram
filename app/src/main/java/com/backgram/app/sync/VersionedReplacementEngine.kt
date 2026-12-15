@@ -113,6 +113,7 @@ object VersionedReplacementEngine {
         verifiedTemporaryFile: File,
         expectedSha256: String,
         now: Long,
+        expectedOriginalSha256: String? = null,
     ): File {
         require(destination.isFile || File(destination.parentFile, "${destination.name}.backgram-version-$now").isFile) {
             "The current device file and its version backup are both missing."
@@ -125,6 +126,9 @@ object VersionedReplacementEngine {
             "Downloaded replacement failed SHA-256 verification."
         }
         require(now >= 0L)
+        if (expectedOriginalSha256 != null) {
+            require(expectedOriginalSha256.matches(Regex("(?i)[a-f0-9]{64}"))) { "Invalid expected original SHA-256." }
+        }
         val version = File(destination.parentFile, "${destination.name}.backgram-version-$now")
         val parent = destination.parentFile ?: throw IllegalStateException("Destination folder is unavailable.")
         val canonicalParent = parent.canonicalFile
@@ -141,14 +145,29 @@ object VersionedReplacementEngine {
             require(sha256(destination).equals(expectedSha256, true)) {
                 "A replacement backup exists but the canonical file is not the expected new version."
             }
+            if (expectedOriginalSha256 != null) {
+                require(sha256(version).equals(expectedOriginalSha256, true)) {
+                    "The preserved device version changed after sync analysis."
+                }
+            }
             verifiedTemporaryFile.delete()
             return version
         }
         if (destination.isFile) {
+            if (expectedOriginalSha256 != null) {
+                require(sha256(destination).equals(expectedOriginalSha256, true)) {
+                    "The device file changed after sync analysis; replacement was cancelled."
+                }
+            }
             Files.move(destination.toPath(), version.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } else {
             require(version.isFile) {
                 "The current device file and its version backup are both missing."
+            }
+            if (expectedOriginalSha256 != null) {
+                require(sha256(version).equals(expectedOriginalSha256, true)) {
+                    "The preserved device version does not match the analysed original."
+                }
             }
         }
         try {
