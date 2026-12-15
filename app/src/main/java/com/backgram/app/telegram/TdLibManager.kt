@@ -702,15 +702,70 @@ class TdLibManager(context: Context) {
                         "A different cloud file already uses this transfer id."
                     }
                 }
-                val events = journal.readAll()
-                val updated = ManifestJournalReplayer.replay(base, events).manifest
+                var events = journal.readAll()
+                current = ManifestJournalReplayer.replay(base, events).manifest
+                var baselinePath = effectiveSyncRelativePath
+                if (effectiveReplaceCloudFileId != null) {
+                    val targetPath = effectiveReplacementTargetPath
+                        ?: throw IllegalStateException("Version replacement is missing its canonical device path.")
+                    val oldCloudFile = current.files.singleOrNull { it.id == effectiveReplaceCloudFileId }
+                        ?: throw IllegalStateException("The cloud version selected for replacement no longer exists.")
+                    val normalizedTarget = targetPath.replace('\\', '/').trim('/')
+                    val actualOldPath = SyncPlanner.cloudRelativePath(oldCloudFile, current.folders)
+                    require(actualOldPath == normalizedTarget) {
+                        "The selected cloud version no longer matches the analyzed device path. Analyze changes again."
+                    }
+                    require(pathSegments?.size == 2 && pathSegments.first().startsWith(".backgram-pending-")) {
+                        "Versioned replacement upload did not use an isolated temporary cloud folder."
+                    }
+                    val canonicalReplacement = cloudFile.copy(
+                        parentFolderId = oldCloudFile.parentFolderId,
+                        name = oldCloudFile.name,
+                        modifiedAtEpochMillis = now
+                    )
+                    val replacementPlan = com.backgram.app.sync.VersionedReplacementEngine.planCloudReplacement(
+                        current, oldCloudFile.id, canonicalReplacement, now
+                    )
+                    replacementPlan.entries.forEach(journal::append)
+                    events = journal.readAll()
+                    current = ManifestJournalReplayer.replay(base, events).manifest
+
+                    // The isolated staging folder should now be empty after the new file is promoted.
+                    val temporaryFolderId = parentFolderId
+                        ?: throw IllegalStateException("Temporary replacement folder is missing.")
+                    require(current.files.none { it.parentFolderId == temporaryFolderId } &&
+                        current.folders.none { it.parentFolderId == temporaryFolderId }) {
+                        "Temporary replacement folder is not empty; refusing to remove it."
+                    }
+                    val temporaryFolder = current.folders.singleOrNull { it.id == temporaryFolderId }
+                        ?: throw IllegalStateException("Temporary replacement folder could not be found.")
+                    journal.append(ManifestJournalEntry(
+                        entryId = UUID.randomUUID().toString(),
+                        baseRevision = current.revision,
+                        revision = current.revision + 1L,
+                        createdAtEpochMillis = now,
+                        operation = JournalOperationType.DELETE_FOLDER,
+                        targetId = temporaryFolder.id
+                    ))
+                    events = journal.readAll()
+                    current = ManifestJournalReplayer.replay(base, events).manifest
+                    baselinePath = normalizedTarget
+                }
+                val updated = current
                 transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
-                saveVerifiedSyncBaseline(effectiveSyncRelativePath, cloudFile)
+                if (baselinePath != null) {
+                    val committedFile = updated.files.firstOrNull {
+                        SyncPlanner.cloudRelativePath(it, updated.folders) == baselinePath.replace('\\', '/').trim('/')
+                    }
+                    if (committedFile != null) saveVerifiedSyncBaseline(baselinePath, committedFile)
+                }
                 effectiveSyncQueueItemId?.let(syncUploadQueue::remove)
                 CloudManifestUiState(
                     revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
                     files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
-                    message = "Uploaded and verified “" + staged.displayName + "” in " + uploadedChunks.size + " Telegram chunk(s)."
+                    message = if (effectiveReplaceCloudFileId != null)
+                        "New cloud version saved. Previous copy preserved in Backgram Versions."
+                    else "Uploaded and verified “" + staged.displayName + "” in " + uploadedChunks.size + " Telegram chunk(s)."
                 )
             } catch (t: Throwable) {
                 val paused = pausedTransfers.remove(session.id)
