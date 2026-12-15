@@ -141,7 +141,7 @@ internal fun SyncCenter(
                     ) { Text("Queue all $safeDownloadCount new downloads") }
                 }
                 if (queuedUploads > 0) {
-                    Text("$queuedUploads upload(s) submitted to the resumable background transfer system.", color = Color(0xFF8CE0B5), fontSize = 11.sp)
+                    Text("$queuedUploads upload(s) saved to the persistent queue; transfers run one at a time.", color = Color(0xFF8CE0B5), fontSize = 11.sp)
                 }
                 if (queuedDownloads > 0) {
                     Text("$queuedDownloads download(s) queued in their original folder paths.", color = Color(0xFF8CE0B5), fontSize = 11.sp)
