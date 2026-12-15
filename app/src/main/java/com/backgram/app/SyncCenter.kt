@@ -48,7 +48,7 @@ internal fun SyncCenter(
     cloudFiles: List<CloudFile>,
     onUploadLocal: (com.backgram.app.sync.LocalSyncFile) -> Unit,
     onReplaceCloudVersion: (com.backgram.app.sync.LocalSyncFile, CloudSyncFile) -> Unit,
-    onReplaceDeviceVersion: (CloudSyncFile, File) -> Unit,
+    onReplaceDeviceVersion: (CloudSyncFile, com.backgram.app.sync.LocalSyncFile) -> Unit,
     onDownloadCloud: (CloudSyncFile, File) -> Unit,
 ) {
     var scanning by remember { mutableStateOf(false) }
@@ -272,7 +272,7 @@ internal fun SyncCenter(
                                     if (local != null) {
                                         Button(onClick = {
                                             try {
-                                                onReplaceDeviceVersion(cloud, File(local.absolutePath))
+                                                onReplaceDeviceVersion(cloud, local)
                                                 queuedDownloads++
                                             } catch (t: Throwable) {
                                                 error = t.message ?: "Could not queue local version replacement."
