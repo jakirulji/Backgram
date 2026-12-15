@@ -75,11 +75,13 @@ class TransferSessionStoreTest {
             id = "download-replace",
             direction = TransferDirection.DOWNLOAD,
             destinationUri = "file:///storage/emulated/0/Documents/archive.zip",
-            replaceLocalVersion = true
+            replaceLocalVersion = true,
+            expectedLocalSha256ForReplacement = "c".repeat(64)
         ))
         val restored = TransferSessionStore(directory).get("download-replace")
         assertNotNull(restored)
         assertTrue(restored!!.replaceLocalVersion)
+        assertEquals("c".repeat(64), restored.expectedLocalSha256ForReplacement)
         assertEquals("file:///storage/emulated/0/Documents/archive.zip", restored.destinationUri)
     }
 
