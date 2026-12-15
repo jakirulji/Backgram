@@ -104,7 +104,7 @@ class TdLibManager(context: Context) {
     val transferSessions: StateFlow<List<TransferSession>> = mutableTransferSessions.asStateFlow()
     private val cancelledTransfers = ConcurrentHashMap.newKeySet<String>()
     private val pausedTransfers = ConcurrentHashMap.newKeySet<String>()
-    private val pendingSyncDownloads = java.util.concurrent.ConcurrentLinkedQueue<Triple<CloudFile, Uri, Boolean>>()
+    private val pendingSyncDownloads = java.util.concurrent.ConcurrentLinkedQueue<Triple<CloudFile, Uri, String?>>()
     @Volatile private var syncUploadStarting = false
     @Volatile private var manifestOperationRunning = false
     @Volatile private var client: Client? = null
@@ -213,7 +213,7 @@ class TdLibManager(context: Context) {
                 saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = null))
                 cancelledTransfers.remove(sessionId)
                 pausedTransfers.remove(sessionId)
-                downloadCloudFile(cloudFile, uri, session.replaceLocalVersion)
+                downloadCloudFile(cloudFile, uri, session.replaceLocalVersion, session.expectedLocalSha256ForReplacement)
             }
         }
     }
@@ -482,13 +482,14 @@ class TdLibManager(context: Context) {
 
     /** Adds a folder-aware download to a serialized queue; only one manifest transfer runs at a time. */
     fun enqueueSyncDownload(cloudFile: CloudFile, destination: File) {
-        pendingSyncDownloads.add(Triple(cloudFile, Uri.fromFile(destination), false))
+        pendingSyncDownloads.add(Triple(cloudFile, Uri.fromFile(destination), null))
         processNextSyncDownload()
     }
 
-    fun enqueueVersionedSyncDownload(cloudFile: CloudFile, destination: File) {
+    fun enqueueVersionedSyncDownload(cloudFile: CloudFile, destination: File, expectedLocalSha256: String) {
         require(destination.isFile) { "The existing device file must be present before replacing it." }
-        pendingSyncDownloads.add(Triple(cloudFile, Uri.fromFile(destination), true))
+        require(expectedLocalSha256.matches(Regex("(?i)[a-f0-9]{64}"))) { "The analysed device hash is invalid." }
+        pendingSyncDownloads.add(Triple(cloudFile, Uri.fromFile(destination), expectedLocalSha256))
         processNextSyncDownload()
     }
 
@@ -497,7 +498,7 @@ class TdLibManager(context: Context) {
             if (manifestOperationRunning || syncUploadStarting) return
             val next = pendingSyncDownloads.poll() ?: return
             // runManifestOperation acquires the same monitor re-entrantly before it starts its worker.
-            downloadCloudFile(next.first, next.second, next.third)
+            downloadCloudFile(next.first, next.second, next.third != null, next.third)
         }
     }
 
@@ -921,7 +922,7 @@ class TdLibManager(context: Context) {
     }
 
     /** Downloads every Telegram chunk, verifies each part and the whole file, then writes the destination. */
-    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri, replaceLocalVersion: Boolean = false) {
+    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri, replaceLocalVersion: Boolean = false, expectedLocalSha256: String? = null) {
         runManifestOperation("Downloading " + cloudFile.name + "…") { active, chatId ->
             require(cloudFile.chunks.isNotEmpty() || cloudFile.sizeBytes == 0L) {
                 "Cloud file has no downloadable chunks."
@@ -956,7 +957,8 @@ class TdLibManager(context: Context) {
                 fileSha256 = cloudFile.sha256,
                 chunks = planned,
                 createdAtEpochMs = System.currentTimeMillis(),
-                replaceLocalVersion = replaceLocalVersion
+                replaceLocalVersion = replaceLocalVersion,
+                expectedLocalSha256ForReplacement = expectedLocalSha256
             ))
             require(session.direction == TransferDirection.DOWNLOAD &&
                 session.logicalFileId == cloudFile.id &&
@@ -969,6 +971,7 @@ class TdLibManager(context: Context) {
             session = transferSessionStore.save(session.copy(
                 destinationUri = destination.toString(),
                 replaceLocalVersion = replaceLocalVersion,
+                expectedLocalSha256ForReplacement = expectedLocalSha256,
                 status = TransferStatus.RUNNING,
                 lastError = null
             ))
@@ -1063,7 +1066,7 @@ class TdLibManager(context: Context) {
                             }
                         }
                         com.backgram.app.sync.VersionedReplacementEngine.replaceLocalFile(
-                            fileDestination, pending, cloudFile.sha256, session.createdAtEpochMs
+                            fileDestination, pending, cloudFile.sha256, session.createdAtEpochMs, session.expectedLocalSha256ForReplacement
                         )
                     } else if (fileDestination.exists()) {
                         require(fileDestination.isFile && fileDestination.length() == cloudFile.sizeBytes &&
