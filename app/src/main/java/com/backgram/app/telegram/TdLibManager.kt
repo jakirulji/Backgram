@@ -738,13 +738,13 @@ class TdLibManager(context: Context) {
                         current = ManifestJournalReplayer.replay(base, events).manifest
                     } else {
                         // Recover safely if the app stopped after archiving the old record but before promotion.
-                        val versionsFolder = current.folders.singleOrNull {
+                        require(current.folders.any {
                             it.id == oldCloudFile.parentFolderId &&
                                 it.parentFolderId == null &&
                                 it.name == com.backgram.app.sync.VersionedReplacementEngine.VERSIONS_FOLDER_NAME
-                        } ?: throw IllegalStateException(
+                        }) {
                             "The previous cloud version moved unexpectedly; manual review is required."
-                        )
+                        }
                         require(actualNewPath == temporaryPath || actualNewPath == normalizedTarget) {
                             "The replacement upload moved to an unexpected cloud path."
                         }
