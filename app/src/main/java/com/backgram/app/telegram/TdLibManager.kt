@@ -24,6 +24,8 @@ import com.backgram.app.transfer.TransferDirection
 import com.backgram.app.transfer.TransferStatus
 import com.backgram.app.transfer.TransferChunkSession
 import com.backgram.app.transfer.TransferChunkStatus
+import com.backgram.app.transfer.PersistentSyncUploadQueue
+import com.backgram.app.transfer.SyncUploadQueueItem
 import com.backgram.app.sync.LocalSyncFile
 import com.backgram.app.sync.SyncBaseline
 import com.backgram.app.sync.SyncBaselineStore
@@ -88,6 +90,7 @@ data class CloudGroupUiState(
 class TdLibManager(context: Context) {
     private val app = context.applicationContext
     private val transferSessionStore = TransferSessionStore(File(app.filesDir, "backgram-transfer-sessions"))
+    private val syncUploadQueue = PersistentSyncUploadQueue(File(app.filesDir, "backgram-sync-upload-queue.json"))
     private val mutableState = MutableStateFlow(TelegramAuthUiState())
     val state: StateFlow<TelegramAuthUiState> = mutableState.asStateFlow()
     private val cloudPreferences = app.getSharedPreferences("backgram_cloud", Context.MODE_PRIVATE)
@@ -102,6 +105,7 @@ class TdLibManager(context: Context) {
     private val cancelledTransfers = ConcurrentHashMap.newKeySet<String>()
     private val pausedTransfers = ConcurrentHashMap.newKeySet<String>()
     private val pendingSyncDownloads = java.util.concurrent.ConcurrentLinkedQueue<Pair<CloudFile, Uri>>()
+    @Volatile private var syncUploadStarting = false
     @Volatile private var manifestOperationRunning = false
     @Volatile private var client: Client? = null
     @Volatile private var started = false
@@ -134,6 +138,10 @@ class TdLibManager(context: Context) {
 
     fun refreshTransferSessions() {
         mutableTransferSessions.value = runCatching { transferSessionStore.all() }.getOrDefault(emptyList())
+    }
+
+    fun pendingSyncUploadCount(): Int = syncUploadQueue.all().count {
+        it.status != com.backgram.app.transfer.SyncUploadQueueStatus.FAILED
     }
 
     /** Reads the durable transfer record directly, including updates made by a worker. */
@@ -188,11 +196,12 @@ class TdLibManager(context: Context) {
                     mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "The staged source file is missing. Select the original file again.")
                     return
                 }
+                session.syncQueueItemId?.let(syncUploadQueue::markRunning)
                 saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = null))
                 mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
                 cancelledTransfers.remove(sessionId)
                 pausedTransfers.remove(sessionId)
-                uploadStagedFile()
+                uploadStagedFile(session.syncRelativePath, session.syncQueueItemId)
             }
             TransferDirection.DOWNLOAD -> {
                 val cloudFile = mutableManifestState.value.files.firstOrNull { it.id == session.logicalFileId }
@@ -396,29 +405,50 @@ class TdLibManager(context: Context) {
         }.apply { name = "Backgram-FileStaging"; isDaemon = true }.start()
     }
 
-    /**
-     * Stages a scanned local file and starts the existing resumable Telegram upload pipeline.
-     * The original file is read-only; the transfer layer works from its private staged copy.
-     */
-    fun stageAndUploadSyncFile(local: LocalSyncFile) {
-        if (mutableState.value.step != TelegramAuthStep.READY || mutableCloudGroup.value.chatId == null) {
-            mutableLocalFileState.value = LocalFileUiState(error = "Connect Telegram and prepare the Backgram Cloud group first.")
-            return
+    /** Persists a sync candidate immediately; staging and upload happen one file at a time. */
+    fun stageAndUploadSyncFile(local: LocalSyncFile) = enqueueSyncUpload(local)
+
+    fun enqueueSyncUpload(local: LocalSyncFile) {
+        runCatching { syncUploadQueue.enqueue(local) }
+            .onSuccess { processNextSyncUpload() }
+            .onFailure { mutableLocalFileState.value = LocalFileUiState(error = it.message ?: "Could not save sync upload queue.") }
+    }
+
+    private fun processNextSyncUpload() {
+        val item: SyncUploadQueueItem
+        synchronized(this) {
+            if (syncUploadStarting || manifestOperationRunning || pendingSyncDownloads.isNotEmpty()) return
+            if (mutableState.value.step != TelegramAuthStep.READY ||
+                mutableCloudGroup.value.chatId == null || mutableManifestState.value.revision == null) return
+            if (mutableLocalFileState.value.isWorking) return
+            if (transferSessionStore.all().any {
+                it.direction == TransferDirection.UPLOAD && it.status == TransferStatus.RUNNING
+            }) return
+            item = syncUploadQueue.nextPending() ?: return
+            syncUploadQueue.markRunning(item.id)
+            syncUploadStarting = true
         }
-        if (mutableLocalFileState.value.isWorking) return
-        mutableLocalFileState.value = LocalFileUiState(isWorking = true)
         Thread {
             try {
-                val staged = LocalFileStager(
+                val staged = item.stagedFile?.takeIf { File(it.localPath).isFile } ?: LocalFileStager(
                     app.contentResolver,
                     File(app.filesDir, "backgram-staging")
-                ).stage(Uri.fromFile(File(local.absolutePath)))
+                ).stage(Uri.fromFile(File(item.localFile.absolutePath)))
+                require(staged.sizeBytes == item.localFile.sizeBytes &&
+                    staged.sha256.equals(item.localFile.sha256, true)) {
+                    "Local file changed after sync analysis. Analyze changes again before uploading."
+                }
+                syncUploadQueue.saveStaged(item.id, staged)
                 mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
-                uploadStagedFile(local.relativePath)
+                uploadStagedFile(item.localFile.relativePath, item.id)
             } catch (t: Throwable) {
-                mutableLocalFileState.value = LocalFileUiState(error = t.message ?: "Could not stage the local sync candidate.")
+                syncUploadQueue.markFailed(item.id, t.message ?: "Could not stage sync upload.")
+                mutableLocalFileState.value = LocalFileUiState(error = t.message ?: "Could not stage sync upload.")
+            } finally {
+                synchronized(this) { syncUploadStarting = false }
+                processNextSyncUpload()
             }
-        }.apply { name = "Backgram-SyncUploadStage"; isDaemon = true }.start()
+        }.apply { name = "Backgram-SyncUploadQueue"; isDaemon = true }.start()
     }
 
     private fun saveVerifiedSyncBaseline(relativePath: String?, cloudFile: CloudFile) {
@@ -441,7 +471,7 @@ class TdLibManager(context: Context) {
 
     private fun processNextSyncDownload() {
         synchronized(this) {
-            if (manifestOperationRunning) return
+            if (manifestOperationRunning || syncUploadStarting) return
             val next = pendingSyncDownloads.poll() ?: return
             // runManifestOperation acquires the same monitor re-entrantly before it starts its worker.
             downloadCloudFile(next.first, next.second)
@@ -458,7 +488,7 @@ class TdLibManager(context: Context) {
 
 
     /** Uploads a staged file as verified Telegram document chunks, then commits one logical file record. */
-    fun uploadStagedFile(syncRelativePath: String? = null) {
+    fun uploadStagedFile(syncRelativePath: String? = null, syncQueueItemId: String? = null) {
         val staged = mutableLocalFileState.value.stagedFile
         if (staged == null) {
             mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "Choose and stage a file first.")
@@ -498,7 +528,9 @@ class TdLibManager(context: Context) {
                 sizeBytes = staged.sizeBytes,
                 fileSha256 = staged.sha256,
                 chunks = planned,
-                createdAtEpochMs = System.currentTimeMillis()
+                createdAtEpochMs = System.currentTimeMillis(),
+                syncRelativePath = syncRelativePath,
+                syncQueueItemId = syncQueueItemId
             ))
             require(session.direction == TransferDirection.UPLOAD &&
                 session.logicalFileId == staged.id &&
@@ -510,7 +542,14 @@ class TdLibManager(context: Context) {
                 "A saved transfer session does not match this staged file."
             }
             require(session.status != TransferStatus.CANCELLED) { "This transfer was cancelled. Stage the file again to start a new upload." }
-            session = transferSessionStore.save(session.copy(status = TransferStatus.RUNNING, lastError = null))
+            val effectiveSyncRelativePath = syncRelativePath ?: session.syncRelativePath
+            val effectiveSyncQueueItemId = syncQueueItemId ?: session.syncQueueItemId
+            session = transferSessionStore.save(session.copy(
+                status = TransferStatus.RUNNING,
+                lastError = null,
+                syncRelativePath = effectiveSyncRelativePath,
+                syncQueueItemId = effectiveSyncQueueItemId
+            ))
             val uploadedChunks = mutableListOf<CloudChunk>()
             val temporaryParts = mutableListOf<File>()
             try {
@@ -587,7 +626,7 @@ class TdLibManager(context: Context) {
                 val journal = TdLibManifestJournalStore(active, chatId)
                 var current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
                 var parentFolderId: String? = null
-                val pathSegments = syncRelativePath?.replace('\\', '/')?.split('/')
+                val pathSegments = effectiveSyncRelativePath?.replace('\\', '/')?.split('/')
                 if (pathSegments != null) {
                     require(pathSegments.size >= 1 && pathSegments.none { it.isBlank() || it == "." || it == ".." }) {
                         "Sync upload path is invalid."
@@ -638,7 +677,8 @@ class TdLibManager(context: Context) {
                 val events = journal.readAll()
                 val updated = ManifestJournalReplayer.replay(base, events).manifest
                 transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
-                saveVerifiedSyncBaseline(syncRelativePath, cloudFile)
+                saveVerifiedSyncBaseline(effectiveSyncRelativePath, cloudFile)
+                effectiveSyncQueueItemId?.let(syncUploadQueue::remove)
                 CloudManifestUiState(
                     revision = updated.revision, folders = updated.folders.sortedBy { it.name.lowercase() },
                     files = updated.files.sortedBy { it.name.lowercase() }, journalEntries = events.size,
@@ -655,6 +695,7 @@ class TdLibManager(context: Context) {
                     lastError = if (paused) "Paused by Android; retry when background execution is available."
                         else t.message ?: "Upload interrupted."
                 ))
+                effectiveSyncQueueItemId?.let { syncUploadQueue.markFailed(it, t.message ?: "Upload interrupted.") }
                 refreshTransferSessions()
                 throw t
             } finally {
@@ -1044,6 +1085,7 @@ class TdLibManager(context: Context) {
             } finally {
                 synchronized(this) { manifestOperationRunning = false }
                 processNextSyncDownload()
+                processNextSyncUpload()
             }
         }.apply { name = "Backgram-CloudManifest"; isDaemon = true }.start()
     }
