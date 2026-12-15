@@ -93,7 +93,7 @@ object LocalSyncScanner {
             require(depth <= maxDepth) { "Sync scan exceeded the maximum folder depth." }
             val children = directory.listFiles() ?: throw SecurityException("Cannot read directory: " + directory.name)
             children.sortedBy { it.name.lowercase() }.forEach { child ->
-                if (child.name.startsWith(".backgram-") || (directory.name == "Android" && child.name in setOf("data", "obb"))) return@forEach
+                if (child.name.startsWith(".backgram-") || child.name.contains(".backgram-version-") || (directory.name == "Android" && child.name in setOf("data", "obb"))) return@forEach
                 val canonical = child.canonicalFile
                 if (canonical.path != canonicalRoot.path && !canonical.path.startsWith(canonicalRoot.path + File.separator)) return@forEach
                 if (java.nio.file.Files.isSymbolicLink(child.toPath())) return@forEach
