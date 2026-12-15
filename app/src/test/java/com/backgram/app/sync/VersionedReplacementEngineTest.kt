@@ -100,7 +100,9 @@ class VersionedReplacementEngineTest {
             val replacement = File(directory, ".notes.pending").apply { writeText("new") }
             val expected = java.security.MessageDigest.getInstance("SHA-256")
                 .digest("new".toByteArray()).joinToString("") { "%02x".format(it) }
-            val recovered = VersionedReplacementEngine.replaceLocalFile(destination, replacement, expected, 123L)
+            val original = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("old".toByteArray()).joinToString("") { "%02x".format(it) }
+            val recovered = VersionedReplacementEngine.replaceLocalFile(destination, replacement, expected, 123L, original)
             assertEquals(version, recovered)
             assertEquals("old", version.readText())
             assertEquals("new", destination.readText())
