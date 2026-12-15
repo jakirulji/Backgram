@@ -4,6 +4,7 @@ import com.backgram.app.manifest.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 class VersionedReplacementEngineTest {
     private val emptySha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -32,7 +33,7 @@ class VersionedReplacementEngineTest {
     }
 
     @Test fun localReplacementKeepsOldFileAsVersionAndPromotesVerifiedTemp() {
-        val directory = createTempDir()
+        val directory = Files.createTempDirectory("version-replacement").toFile()
         try {
             val destination = File(directory, "notes.txt").apply { writeText("old") }
             val replacement = File(directory, ".notes.pending").apply { writeText("new") }
