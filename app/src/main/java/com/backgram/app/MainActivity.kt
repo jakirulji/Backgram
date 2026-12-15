@@ -216,7 +216,7 @@ private fun BackgramApp(manager: TdLibManager) {
                     cloudFiles = cloudManifest.files,
                     onUploadLocal = manager::enqueueSyncUpload,
                     onReplaceCloudVersion = { local, cloud -> manager.enqueueVersionedSyncUpload(local, cloud.file.id) },
-                    onReplaceDeviceVersion = { cloud, destination -> manager.enqueueVersionedSyncDownload(cloud.file, destination) },
+                    onReplaceDeviceVersion = { cloud, local -> manager.enqueueVersionedSyncDownload(cloud.file, File(local.absolutePath), local.sha256) },
                     onDownloadCloud = { candidate, destination ->
                         manager.enqueueSyncDownload(candidate.file, destination)
                     },
