@@ -1228,8 +1228,8 @@ class TdLibManager(context: Context) {
         return value
     }
 
-    /** Creates a top-level virtual folder using an immutable Telegram journal event. */
-    fun createCloudFolder(rawName: String) {
+    /** Creates a virtual folder at the selected manifest parent using an immutable journal event. */
+    fun createCloudFolder(rawName: String, parentFolderId: String? = null) {
         val name = rawName.trim()
         if (name.isBlank() || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.length > 255) {
             mutableManifestState.value = mutableManifestState.value.copy(error = "Enter a valid folder name (1–255 characters, without path separators).")
@@ -1240,11 +1240,14 @@ class TdLibManager(context: Context) {
             val base = snapshots.recover().snapshot?.manifest ?: throw IllegalStateException("Initialize or restore the cloud catalogue first")
             val journal = TdLibManifestJournalStore(active, chatId)
             val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
-            if (current.folders.any { it.parentFolderId == null && it.name.equals(name, ignoreCase = true) }) {
-                throw IllegalStateException("A top-level folder with this name already exists")
+            if (parentFolderId != null && current.folders.none { it.id == parentFolderId }) {
+                throw IllegalStateException("The destination cloud folder no longer exists.")
+            }
+            if (current.folders.any { it.parentFolderId == parentFolderId && it.name.equals(name, ignoreCase = true) }) {
+                throw IllegalStateException("A folder with this name already exists in the current location")
             }
             val now = System.currentTimeMillis()
-            val folder = CloudFolder(UUID.randomUUID().toString(), null, name, now, now)
+            val folder = CloudFolder(UUID.randomUUID().toString(), parentFolderId, name, now, now)
             journal.append(ManifestJournalEntry(
                 entryId = UUID.randomUUID().toString(),
                 baseRevision = current.revision,
