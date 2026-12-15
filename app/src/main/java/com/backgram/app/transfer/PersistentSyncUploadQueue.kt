@@ -16,6 +16,7 @@ data class SyncUploadQueueItem(
     val id: String,
     val localFile: LocalSyncFile,
     val replaceCloudFileId: String? = null,
+    val replacementTargetRelativePath: String? = null,
     val stagedFile: StagedLocalFile? = null,
     val status: SyncUploadQueueStatus = SyncUploadQueueStatus.PENDING,
     val lastError: String? = null,
@@ -36,16 +37,17 @@ class PersistentSyncUploadQueue(private val file: File) {
 
     fun all(): List<SyncUploadQueueItem> = synchronized(lock) { readLocked() }
 
-    fun enqueue(localFile: LocalSyncFile, replaceCloudFileId: String? = null): SyncUploadQueueItem = synchronized(lock) {
+    fun enqueue(localFile: LocalSyncFile, replaceCloudFileId: String? = null, replacementTargetRelativePath: String? = null): SyncUploadQueueItem = synchronized(lock) {
         val entries = readLocked()
         val existing = entries.firstOrNull {
             it.localFile.relativePath == localFile.relativePath &&
                 it.localFile.sha256.equals(localFile.sha256, true) &&
                 it.replaceCloudFileId == replaceCloudFileId &&
+                it.replacementTargetRelativePath == replacementTargetRelativePath &&
                 it.status != SyncUploadQueueStatus.FAILED
         }
         if (existing != null) return@synchronized existing
-        val item = SyncUploadQueueItem(UUID.randomUUID().toString(), localFile, replaceCloudFileId)
+        val item = SyncUploadQueueItem(UUID.randomUUID().toString(), localFile, replaceCloudFileId, replacementTargetRelativePath)
         writeLocked(entries + item)
         item
     }
