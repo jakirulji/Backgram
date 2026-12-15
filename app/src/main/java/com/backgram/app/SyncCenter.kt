@@ -46,12 +46,14 @@ internal fun SyncCenter(
     cloudFolders: List<CloudFolder>,
     cloudFiles: List<CloudFile>,
     onUploadLocal: (com.backgram.app.sync.LocalSyncFile) -> Unit,
-    onDownloadCloud: (CloudSyncFile) -> Unit,
+    onDownloadCloud: (CloudSyncFile, File) -> Unit,
 ) {
     var scanning by remember { mutableStateOf(false) }
     var plan by remember { mutableStateOf<SyncPlan?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var queuedUploads by remember { mutableStateOf(0) }
+    var queuedDownloads by remember { mutableStateOf(0) }
+    var skippedDownloads by remember { mutableStateOf<List<String>>(emptyList()) }
     val context = LocalContext.current
     val baselineStore = remember(context) { SyncBaselineStore(File(context.filesDir, "backgram-sync-baselines.json")) }
     val scope = rememberCoroutineScope()
@@ -87,6 +89,9 @@ internal fun SyncCenter(
                                 }
                                 result
                             }
+                            queuedUploads = 0
+                            queuedDownloads = 0
+                            skippedDownloads = emptyList()
                         } catch (t: Throwable) {
                             error = t.message ?: "Sync analysis failed."
                         } finally {
@@ -111,6 +116,7 @@ internal fun SyncCenter(
                     Summary("Matched", result.inSyncCount)
                 }
                 val safeUploadCount = result.items.count { it.action == SyncAction.UPLOAD_NEW && it.local != null }
+                val safeDownloadCount = result.items.count { it.action == SyncAction.DOWNLOAD_NEW && it.cloud != null }
                 if (safeUploadCount > 0) {
                     Button(onClick = {
                         queuedUploads = SyncActionExecutor.executeNewUploads(result.items, onUploadLocal)
@@ -118,9 +124,29 @@ internal fun SyncCenter(
                         Text("Queue all $safeUploadCount new uploads")
                     }
                 }
+                if (safeDownloadCount > 0) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val queue = withContext(Dispatchers.IO) {
+                                    SyncActionExecutor.executeNewDownloads(
+                                        result.items, Environment.getExternalStorageDirectory(), onDownloadCloud
+                                    )
+                                }
+                                queuedDownloads += queue.queued
+                                skippedDownloads = queue.skipped
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Queue all $safeDownloadCount new downloads") }
+                }
                 if (queuedUploads > 0) {
                     Text("$queuedUploads upload(s) submitted to the resumable background transfer system.", color = Color(0xFF8CE0B5), fontSize = 11.sp)
                 }
+                if (queuedDownloads > 0) {
+                    Text("$queuedDownloads download(s) queued in their original folder paths.", color = Color(0xFF8CE0B5), fontSize = 11.sp)
+                }
+                skippedDownloads.forEach { Text("Skipped: $it", color = Color(0xFFFFC36B), fontSize = 10.sp) }
                 Text("REVIEW REQUIRED", color = Color(0xFF8CE0B5), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 result.items.take(30).forEach { item ->
                     Column(Modifier.fillMaxWidth().background(Color(0xFF24332D), RoundedCornerShape(10.dp)).padding(10.dp)) {
@@ -128,15 +154,31 @@ internal fun SyncCenter(
                         Text(item.action.name.replace('_', ' '), color = actionColor(item.action), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text(item.explanation, color = Color(0xFFA6B5AE), fontSize = 11.sp, lineHeight = 16.sp)
                         when (item.action) {
-                            SyncAction.UPLOAD_NEW, SyncAction.DOWNLOAD_NEW -> {
+                            SyncAction.UPLOAD_NEW -> {
+                                Button(onClick = {
+                                    SyncActionExecutor.execute(item, onUploadLocal, {})
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Queue resumable upload")
+                                }
+                            }
+                            SyncAction.DOWNLOAD_NEW -> {
                                 Button(
                                     onClick = {
-                                        SyncActionExecutor.execute(item, onUploadLocal, onDownloadCloud)
+                                        scope.launch {
+                                            try {
+                                                val queued = withContext(Dispatchers.IO) {
+                                                    SyncActionExecutor.executeNewDownload(
+                                                        item, Environment.getExternalStorageDirectory(), onDownloadCloud
+                                                    )
+                                                }
+                                                if (queued) queuedDownloads++
+                                            } catch (t: Throwable) {
+                                                error = t.message ?: "Could not queue cloud download."
+                                            }
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (item.action == SyncAction.UPLOAD_NEW) "Queue resumable upload" else "Choose destination & download")
-                                }
+                                ) { Text("Download to original folder") }
                             }
                             SyncAction.UPLOAD_UPDATE, SyncAction.DOWNLOAD_UPDATE -> {
                                 Text(
@@ -150,7 +192,7 @@ internal fun SyncCenter(
                 }
                 if (result.items.size > 30) Text("Showing first 30 of " + result.items.size + " entries.", color = Color(0xFFA6B5AE), fontSize = 11.sp)
                 Text(
-                    "Only new, one-sided files can be queued into resumable transfers. Changed existing files, conflicts, and missing-side cases remain untouched for manual review; no automatic overwrite or deletion occurs.",
+                    "Only new, one-sided files can be queued into resumable transfers. Existing-file updates, conflicts and missing-side cases remain untouched. Downloads never overwrite an existing device item.",
                     color = Color(0xFFFFC36B), fontSize = 11.sp, lineHeight = 16.sp
                 )
             }
