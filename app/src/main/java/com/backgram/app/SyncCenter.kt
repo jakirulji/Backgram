@@ -47,6 +47,7 @@ internal fun SyncCenter(
     cloudFolders: List<CloudFolder>,
     cloudFiles: List<CloudFile>,
     onUploadLocal: (com.backgram.app.sync.LocalSyncFile) -> Unit,
+    onReplaceCloudVersion: (com.backgram.app.sync.LocalSyncFile, CloudSyncFile) -> Unit,
     onDownloadCloud: (CloudSyncFile, File) -> Unit,
 ) {
     var scanning by remember { mutableStateOf(false) }
@@ -238,11 +239,49 @@ internal fun SyncCenter(
                                         color = Color(0xFFFFC36B), fontSize = 10.sp)
                                 }
                             }
-                            SyncAction.UPLOAD_UPDATE, SyncAction.DOWNLOAD_UPDATE -> {
+                            SyncAction.UPLOAD_UPDATE -> {
+                                val local = item.local
+                                val cloud = item.cloud
                                 Text(
-                                    "Update transfer is held until versioned replacement is available. Existing copies remain untouched.",
+                                    "The device copy changed. Upload it as the current cloud version; the previous cloud copy will be preserved in Backgram Versions.",
                                     color = Color(0xFFFFC36B), fontSize = 10.sp, lineHeight = 14.sp
                                 )
+                                if (local != null && cloud != null) {
+                                    Button(onClick = {
+                                        try {
+                                            onReplaceCloudVersion(local, cloud)
+                                            queuedUploads++
+                                        } catch (t: Throwable) {
+                                            error = t.message ?: "Could not queue versioned cloud replacement."
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Replace cloud version (keep old version)")
+                                    }
+                                }
+                            }
+                            SyncAction.DOWNLOAD_UPDATE -> {
+                                Text(
+                                    "The cloud copy changed. It remains untouched until the device-side version replacement flow can stage, verify and atomically promote a download. Use a separate copy for now.",
+                                    color = Color(0xFFFFC36B), fontSize = 10.sp, lineHeight = 14.sp
+                                )
+                                item.cloud?.let { cloud ->
+                                    Button(onClick = {
+                                        scope.launch {
+                                            try {
+                                                val queued = withContext(Dispatchers.IO) {
+                                                    SyncConflictResolver.keepCloudAsSeparateDeviceCopy(
+                                                        cloud, Environment.getExternalStorageDirectory(), onDownloadCloud
+                                                    )
+                                                }
+                                                queuedDownloads++
+                                            } catch (t: Throwable) {
+                                                error = t.message ?: "Could not save cloud version separately."
+                                            }
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Download cloud version as separate copy")
+                                    }
+                                }
                             }
                             else -> Unit
                         }
