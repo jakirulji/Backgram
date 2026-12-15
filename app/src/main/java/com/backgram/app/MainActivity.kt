@@ -348,60 +348,20 @@ private fun BackgramApp(manager: TdLibManager) {
                                     cloudManifest.error?.let {
                                         Text(it, color = Color(0xFFFF9B91), fontSize = 12.sp, lineHeight = 18.sp)
                                     }
-                                    Text("VIRTUAL FOLDERS · ${cloudManifest.folders.size}", color = Mint,
-                                        fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                                    OutlinedTextField(
-                                        value = cloudFolderName,
-                                        onValueChange = { cloudFolderName = it },
-                                        label = { Text("New folder name") },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        singleLine = true,
-                                        enabled = !cloudManifest.isWorking && cloudManifest.revision != null
-                                    )
-                                    Button(
-                                        onClick = {
-                                            manager.createCloudFolder(cloudFolderName)
-                                            cloudFolderName = ""
+                                    CloudFileBrowser(
+                                        folders = cloudManifest.folders,
+                                        files = cloudManifest.files,
+                                        isWorking = cloudManifest.isWorking,
+                                        onCreateFolder = { name, parentId -> manager.createCloudFolder(name, parentId) },
+                                        onDownload = { file ->
+                                            pendingCloudDownload = file
+                                            cloudDownloadPicker.launch(file.name)
                                         },
-                                        enabled = !cloudManifest.isWorking && cloudManifest.revision != null && cloudFolderName.isNotBlank(),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("Create cloud folder") }
-                                    if (cloudManifest.folders.isEmpty()) {
-                                        Text("No virtual folders yet.", color = Muted, fontSize = 12.sp)
-                                    } else {
-                                        cloudManifest.folders.forEach { folder ->
-                                            Text("▰  ${folder.name}", color = Color.White, fontSize = 14.sp)
-                                        }
-                                    }
+                                        onDelete = manager::deleteCloudFile
+                                    )
                                     Text("Journal events retained: ${cloudManifest.journalEntries}",
                                         color = Muted, fontSize = 11.sp)
                                     Spacer(Modifier.height(8.dp))
-                                    Text("CLOUD FILES · ${cloudManifest.files.size}", color = Mint,
-                                        fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                                    if (cloudManifest.files.isEmpty()) {
-                                        Text("No uploaded files yet.", color = Muted, fontSize = 12.sp)
-                                    } else {
-                                        cloudManifest.files.forEach { cloudFile ->
-                                            Surface(color = Ink, shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier.fillMaxWidth()) {
-                                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                    Text(cloudFile.name, color = Color.White, fontSize = 13.sp,
-                                                        fontWeight = FontWeight.SemiBold)
-                                                    Text("${cloudFile.sizeBytes} bytes · SHA-256 stored",
-                                                        color = Muted, fontSize = 10.sp)
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        TextButton(onClick = {
-                                                            pendingCloudDownload = cloudFile
-                                                            cloudDownloadPicker.launch(cloudFile.name)
-                                                        }, enabled = !cloudManifest.isWorking) { Text("Download") }
-                                                        TextButton(onClick = { pendingCloudDelete = cloudFile },
-                                                            enabled = !cloudManifest.isWorking) { Text("Delete from cloud") }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Spacer(Modifier.height(10.dp))
                                     Text("LOCAL FILE", color = Mint, fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                                     Button(
