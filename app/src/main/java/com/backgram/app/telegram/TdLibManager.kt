@@ -201,7 +201,7 @@ class TdLibManager(context: Context) {
                 mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
                 cancelledTransfers.remove(sessionId)
                 pausedTransfers.remove(sessionId)
-                uploadStagedFile(session.syncRelativePath, session.syncQueueItemId)
+                uploadStagedFile(session.syncRelativePath, session.syncQueueItemId, session.replaceCloudFileId)
             }
             TransferDirection.DOWNLOAD -> {
                 val cloudFile = mutableManifestState.value.files.firstOrNull { it.id == session.logicalFileId }
@@ -409,7 +409,19 @@ class TdLibManager(context: Context) {
     fun stageAndUploadSyncFile(local: LocalSyncFile) = enqueueSyncUpload(local)
 
     fun enqueueSyncUpload(local: LocalSyncFile) {
-        runCatching { syncUploadQueue.enqueue(local) }
+        enqueueSyncUploadInternal(local, null)
+    }
+
+    /** Queues a local update under a temporary cloud path; the previous cloud version is retained. */
+    fun enqueueVersionedSyncUpload(local: LocalSyncFile, oldCloudFileId: String) {
+        require(oldCloudFileId.isNotBlank()) { "A cloud file version must be selected." }
+        val fileName = File(local.relativePath).name
+        val temporaryFolder = ".backgram-pending-${UUID.randomUUID()}"
+        enqueueSyncUploadInternal(local.copy(relativePath = "$temporaryFolder/$fileName"), oldCloudFileId)
+    }
+
+    private fun enqueueSyncUploadInternal(local: LocalSyncFile, replaceCloudFileId: String?) {
+        runCatching { syncUploadQueue.enqueue(local, replaceCloudFileId) }
             .onSuccess { processNextSyncUpload() }
             .onFailure { mutableLocalFileState.value = LocalFileUiState(error = it.message ?: "Could not save sync upload queue.") }
     }
@@ -440,7 +452,7 @@ class TdLibManager(context: Context) {
                 }
                 syncUploadQueue.saveStaged(item.id, staged)
                 mutableLocalFileState.value = LocalFileUiState(stagedFile = staged)
-                uploadStagedFile(item.localFile.relativePath, item.id)
+                uploadStagedFile(item.localFile.relativePath, item.id, item.replaceCloudFileId)
             } catch (t: Throwable) {
                 syncUploadQueue.markFailed(item.id, t.message ?: "Could not stage sync upload.")
                 mutableLocalFileState.value = LocalFileUiState(error = t.message ?: "Could not stage sync upload.")
@@ -488,7 +500,11 @@ class TdLibManager(context: Context) {
 
 
     /** Uploads a staged file as verified Telegram document chunks, then commits one logical file record. */
-    fun uploadStagedFile(syncRelativePath: String? = null, syncQueueItemId: String? = null) {
+    fun uploadStagedFile(
+        syncRelativePath: String? = null,
+        syncQueueItemId: String? = null,
+        replaceCloudFileId: String? = null,
+    ) {
         val staged = mutableLocalFileState.value.stagedFile
         if (staged == null) {
             mutableLocalFileState.value = mutableLocalFileState.value.copy(error = "Choose and stage a file first.")
@@ -530,7 +546,8 @@ class TdLibManager(context: Context) {
                 chunks = planned,
                 createdAtEpochMs = System.currentTimeMillis(),
                 syncRelativePath = syncRelativePath,
-                syncQueueItemId = syncQueueItemId
+                syncQueueItemId = syncQueueItemId,
+                replaceCloudFileId = replaceCloudFileId
             ))
             require(session.direction == TransferDirection.UPLOAD &&
                 session.logicalFileId == staged.id &&
@@ -544,11 +561,13 @@ class TdLibManager(context: Context) {
             require(session.status != TransferStatus.CANCELLED) { "This transfer was cancelled. Stage the file again to start a new upload." }
             val effectiveSyncRelativePath = syncRelativePath ?: session.syncRelativePath
             val effectiveSyncQueueItemId = syncQueueItemId ?: session.syncQueueItemId
+            val effectiveReplaceCloudFileId = replaceCloudFileId ?: session.replaceCloudFileId
             session = transferSessionStore.save(session.copy(
                 status = TransferStatus.RUNNING,
                 lastError = null,
                 syncRelativePath = effectiveSyncRelativePath,
-                syncQueueItemId = effectiveSyncQueueItemId
+                syncQueueItemId = effectiveSyncQueueItemId,
+                replaceCloudFileId = effectiveReplaceCloudFileId
             ))
             val uploadedChunks = mutableListOf<CloudChunk>()
             val temporaryParts = mutableListOf<File>()
