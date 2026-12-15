@@ -710,45 +710,97 @@ class TdLibManager(context: Context) {
                         ?: throw IllegalStateException("Version replacement is missing its canonical device path.")
                     val oldCloudFile = current.files.singleOrNull { it.id == effectiveReplaceCloudFileId }
                         ?: throw IllegalStateException("The cloud version selected for replacement no longer exists.")
+                    val uploadedRecord = current.files.singleOrNull { it.id == cloudFile.id }
+                        ?: throw IllegalStateException("The verified replacement upload is missing from the cloud catalogue.")
                     val normalizedTarget = targetPath.replace('\\', '/').trim('/')
-                    val actualOldPath = SyncPlanner.cloudRelativePath(oldCloudFile, current.folders)
-                    require(actualOldPath == normalizedTarget) {
-                        "The selected cloud version no longer matches the analyzed device path. Analyze changes again."
-                    }
-                    require(pathSegments?.size == 2 && pathSegments.first().startsWith(".backgram-pending-")) {
+                    val temporaryPath = pathSegments?.joinToString("/")
+                        ?: throw IllegalStateException("Versioned replacement upload path is missing.")
+                    require(pathSegments.size == 2 && pathSegments.first().startsWith(".backgram-pending-")) {
                         "Versioned replacement upload did not use an isolated temporary cloud folder."
                     }
-                    val canonicalReplacement = cloudFile.copy(
-                        parentFolderId = oldCloudFile.parentFolderId,
-                        name = oldCloudFile.name,
-                        modifiedAtEpochMillis = now
-                    )
-                    val replacementPlan = com.backgram.app.sync.VersionedReplacementEngine.planCloudReplacement(
-                        current, oldCloudFile.id, canonicalReplacement, now
-                    )
-                    replacementPlan.entries.forEach(journal::append)
-                    events = journal.readAll()
-                    current = ManifestJournalReplayer.replay(base, events).manifest
+                    val actualOldPath = SyncPlanner.cloudRelativePath(oldCloudFile, current.folders)
+                    val actualNewPath = SyncPlanner.cloudRelativePath(uploadedRecord, current.folders)
 
-                    // The isolated staging folder should now be empty after the new file is promoted.
-                    val temporaryFolderId = parentFolderId
-                        ?: throw IllegalStateException("Temporary replacement folder is missing.")
-                    require(current.files.none { it.parentFolderId == temporaryFolderId } &&
-                        current.folders.none { it.parentFolderId == temporaryFolderId }) {
-                        "Temporary replacement folder is not empty; refusing to remove it."
+                    if (actualOldPath == normalizedTarget) {
+                        require(actualNewPath == temporaryPath) {
+                            "The uploaded replacement is not in its isolated temporary cloud folder."
+                        }
+                        val canonicalReplacement = uploadedRecord.copy(
+                            parentFolderId = oldCloudFile.parentFolderId,
+                            name = oldCloudFile.name,
+                            modifiedAtEpochMillis = now
+                        )
+                        val replacementPlan = com.backgram.app.sync.VersionedReplacementEngine.planCloudReplacement(
+                            current, oldCloudFile.id, canonicalReplacement, now
+                        )
+                        replacementPlan.entries.forEach(journal::append)
+                        events = journal.readAll()
+                        current = ManifestJournalReplayer.replay(base, events).manifest
+                    } else {
+                        // Recover safely if the app stopped after archiving the old record but before promotion.
+                        val versionsFolder = current.folders.singleOrNull {
+                            it.id == oldCloudFile.parentFolderId &&
+                                it.parentFolderId == null &&
+                                it.name == com.backgram.app.sync.VersionedReplacementEngine.VERSIONS_FOLDER_NAME
+                        } ?: throw IllegalStateException(
+                            "The previous cloud version moved unexpectedly; manual review is required."
+                        )
+                        require(actualNewPath == temporaryPath || actualNewPath == normalizedTarget) {
+                            "The replacement upload moved to an unexpected cloud path."
+                        }
+                        if (actualNewPath == temporaryPath) {
+                            val targetSegments = normalizedTarget.split('/')
+                            require(targetSegments.isNotEmpty() && targetSegments.none { it.isBlank() || it == "." || it == ".." }) {
+                                "The canonical replacement path is invalid."
+                            }
+                            var targetParentId: String? = null
+                            targetSegments.dropLast(1).forEach { segment ->
+                                val matches = current.folders.filter {
+                                    it.parentFolderId == targetParentId && it.name == segment
+                                }
+                                require(matches.size == 1) { "The original cloud folder path is missing or ambiguous." }
+                                targetParentId = matches.single().id
+                            }
+                            val promoted = uploadedRecord.copy(
+                                parentFolderId = targetParentId,
+                                name = targetSegments.last(),
+                                modifiedAtEpochMillis = now
+                            )
+                            journal.append(ManifestJournalEntry(
+                                entryId = UUID.randomUUID().toString(),
+                                baseRevision = current.revision,
+                                revision = current.revision + 1L,
+                                createdAtEpochMillis = now,
+                                operation = JournalOperationType.UPSERT_FILE,
+                                targetId = promoted.id,
+                                file = promoted
+                            ))
+                            events = journal.readAll()
+                            current = ManifestJournalReplayer.replay(base, events).manifest
+                        }
                     }
-                    val temporaryFolder = current.folders.singleOrNull { it.id == temporaryFolderId }
-                        ?: throw IllegalStateException("Temporary replacement folder could not be found.")
-                    journal.append(ManifestJournalEntry(
-                        entryId = UUID.randomUUID().toString(),
-                        baseRevision = current.revision,
-                        revision = current.revision + 1L,
-                        createdAtEpochMillis = now,
-                        operation = JournalOperationType.DELETE_FOLDER,
-                        targetId = temporaryFolder.id
-                    ))
-                    events = journal.readAll()
-                    current = ManifestJournalReplayer.replay(base, events).manifest
+
+                    // Remove the isolated staging folder only after the replacement is canonical.
+                    val temporaryFolderId = parentFolderId
+                    if (temporaryFolderId != null) {
+                        val temporaryFolder = current.folders.singleOrNull { it.id == temporaryFolderId }
+                        if (temporaryFolder != null) {
+                            require(current.files.none { it.parentFolderId == temporaryFolderId } &&
+                                current.folders.none { it.parentFolderId == temporaryFolderId }) {
+                                "Temporary replacement folder is not empty; refusing to remove it."
+                            }
+                            journal.append(ManifestJournalEntry(
+                                entryId = UUID.randomUUID().toString(),
+                                baseRevision = current.revision,
+                                revision = current.revision + 1L,
+                                createdAtEpochMillis = now,
+                                operation = JournalOperationType.DELETE_FOLDER,
+                                targetId = temporaryFolder.id
+                            ))
+                            events = journal.readAll()
+                            current = ManifestJournalReplayer.replay(base, events).manifest
+                        }
+                    }
                     baselinePath = normalizedTarget
                 }
                 val updated = current
