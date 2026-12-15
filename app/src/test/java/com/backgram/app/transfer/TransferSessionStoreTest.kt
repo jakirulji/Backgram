@@ -68,6 +68,21 @@ class TransferSessionStoreTest {
         assertNull(store.get("upload-1"))
     }
 
+    @Test fun persistsLocalVersionReplacementIntentAcrossStoreInstances() {
+        val directory = temporaryFolder.newFolder()
+        val first = TransferSessionStore(directory)
+        first.save(session().copy(
+            id = "download-replace",
+            direction = TransferDirection.DOWNLOAD,
+            destinationUri = "file:///storage/emulated/0/Documents/archive.zip",
+            replaceLocalVersion = true
+        ))
+        val restored = TransferSessionStore(directory).get("download-replace")
+        assertNotNull(restored)
+        assertTrue(restored!!.replaceLocalVersion)
+        assertEquals("file:///storage/emulated/0/Documents/archive.zip", restored.destinationUri)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsNonContiguousChunkOffsets() {
         session().copy(chunks = listOf(
