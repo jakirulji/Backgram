@@ -124,20 +124,38 @@ object VersionedReplacementEngine {
         }
         require(now >= 0L)
         val version = File(destination.parentFile, "${destination.name}.backgram-version-$now")
-        require(!version.exists()) { "A version backup already exists at the target name." }
         val parent = destination.parentFile ?: throw IllegalStateException("Destination folder is unavailable.")
         val canonicalParent = parent.canonicalFile
         require(verifiedTemporaryFile.canonicalFile.parentFile == canonicalParent) {
             "Temporary replacement must be in the destination folder for an atomic rename."
         }
         require(destination.canonicalFile.parentFile == canonicalParent) { "Destination path is invalid." }
+        require(!Files.isSymbolicLink(destination.toPath()) && !Files.isSymbolicLink(version.toPath())) {
+            "Replacement paths cannot be symbolic links."
+        }
 
-        Files.move(destination.toPath(), version.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        // Idempotent recovery: the same transfer session reuses its timestamped backup.
+        if (destination.isFile && version.isFile) {
+            require(sha256(destination).equals(expectedSha256, true)) {
+                "A replacement backup exists but the canonical file is not the expected new version."
+            }
+            verifiedTemporaryFile.delete()
+            return version
+        }
+        if (destination.isFile) {
+            Files.move(destination.toPath(), version.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } else {
+            require(version.isFile) {
+                "The current device file and its version backup are both missing."
+            }
+        }
         try {
             Files.move(verifiedTemporaryFile.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } catch (failure: Throwable) {
-            runCatching { Files.move(version.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE) }
-                .onFailure { failure.addSuppressed(it) }
+            if (!destination.exists() && version.exists()) {
+                runCatching { Files.move(version.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE) }
+                    .onFailure { failure.addSuppressed(it) }
+            }
             throw failure
         }
         return version
