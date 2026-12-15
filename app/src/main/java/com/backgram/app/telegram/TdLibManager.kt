@@ -978,6 +978,40 @@ class TdLibManager(context: Context) {
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
+    /**
+     * Commits an already-uploaded replacement as a new canonical version.
+     * The previous file record is moved into Backgram Versions; its Telegram chunks are untouched.
+     * Uploading the replacement bytes is intentionally a separate verified transfer step.
+     */
+    fun commitVersionedCloudReplacement(oldFileId: String, replacement: CloudFile) {
+        runManifestOperation("Saving a new cloud file version…") { active, chatId ->
+            val snapshots = SnapshotRecoveryCoordinator(TdLibSnapshotStore(active, chatId))
+            val base = snapshots.recover().snapshot?.manifest
+                ?: throw IllegalStateException("Initialize or restore the cloud catalogue first.")
+            val journal = TdLibManifestJournalStore(active, chatId)
+            val current = ManifestJournalReplayer.replay(base, journal.readAll()).manifest
+            require(current.files.any { it.id == replacement.id }) {
+                "The replacement upload must be present in the current manifest before promotion."
+            }
+            require(current.files.first { it.id == replacement.id }.sha256.equals(replacement.sha256, true)) {
+                "Replacement upload metadata does not match the verified cloud record."
+            }
+            val plan = com.backgram.app.sync.VersionedReplacementEngine.planCloudReplacement(
+                current, oldFileId, replacement, System.currentTimeMillis()
+            )
+            plan.entries.forEach(journal::append)
+            val events = journal.readAll()
+            val updated = ManifestJournalReplayer.replay(base, events).manifest
+            CloudManifestUiState(
+                revision = updated.revision,
+                folders = updated.folders.sortedBy { it.name.lowercase() },
+                files = updated.files.sortedBy { it.name.lowercase() },
+                journalEntries = events.size,
+                message = "New version saved. Previous copy preserved in Backgram Versions."
+            )
+        }
+    }
+
     /** Deletes the Telegram message first, then writes the durable manifest tombstone. */
     fun deleteCloudFile(cloudFile: CloudFile) {
         runManifestOperation("Deleting " + cloudFile.name + " from Telegram Cloud…") { active, chatId ->
