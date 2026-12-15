@@ -100,6 +100,7 @@ class TdLibManager(context: Context) {
     val transferSessions: StateFlow<List<TransferSession>> = mutableTransferSessions.asStateFlow()
     private val cancelledTransfers = ConcurrentHashMap.newKeySet<String>()
     private val pausedTransfers = ConcurrentHashMap.newKeySet<String>()
+    private val pendingSyncDownloads = java.util.concurrent.ConcurrentLinkedQueue<Pair<CloudFile, Uri>>()
     @Volatile private var manifestOperationRunning = false
     @Volatile private var client: Client? = null
     @Volatile private var started = false
@@ -424,6 +425,26 @@ class TdLibManager(context: Context) {
         SyncBaselineStore(File(app.filesDir, "backgram-sync-baselines.json")).upsert(
             SyncBaseline(relativePath, cloudFile.id, cloudFile.sha256)
         )
+    }
+
+    private fun saveVerifiedDownloadBaseline(cloudFile: CloudFile) {
+        val relativePath = SyncPlanner.cloudRelativePath(cloudFile, mutableManifestState.value.folders)
+        saveVerifiedSyncBaseline(relativePath, cloudFile)
+    }
+
+    /** Adds a folder-aware download to a serialized queue; only one manifest transfer runs at a time. */
+    fun enqueueSyncDownload(cloudFile: CloudFile, destination: File) {
+        pendingSyncDownloads.add(cloudFile to Uri.fromFile(destination))
+        processNextSyncDownload()
+    }
+
+    private fun processNextSyncDownload() {
+        synchronized(this) {
+            if (manifestOperationRunning) return
+            val next = pendingSyncDownloads.poll() ?: return
+            // runManifestOperation acquires the same monitor re-entrantly before it starts its worker.
+            downloadCloudFile(next.first, next.second)
+        }
     }
 
     fun clearStagedFile() {
@@ -826,16 +847,57 @@ class TdLibManager(context: Context) {
                     "Whole-file SHA-256 mismatch; destination was not changed."
                 }
 
-                val output = app.contentResolver.openOutputStream(destination, "wt")
-                    ?: throw IllegalStateException("Android could not open the selected destination.")
-                assembled.inputStream().buffered(64 * 1024).use { input ->
-                    output.buffered(64 * 1024).use { out ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) { val count = input.read(buffer); if (count < 0) break; out.write(buffer, 0, count) }
-                        out.flush()
+                val fileDestination = if (destination.scheme == "file") {
+                    File(destination.path ?: throw IllegalArgumentException("Download destination path is missing."))
+                } else null
+                if (fileDestination != null) {
+                    val parent = fileDestination.parentFile ?: throw IllegalStateException("Download destination has no parent folder.")
+                    require(parent.isDirectory && fileDestination.canonicalFile.parentFile == parent.canonicalFile) {
+                        "Download destination is outside its expected folder."
+                    }
+                    require(!java.nio.file.Files.isSymbolicLink(fileDestination.toPath())) {
+                        "Download destination is a symbolic link."
+                    }
+                    if (fileDestination.exists()) {
+                        require(fileDestination.isFile && fileDestination.length() == cloudFile.sizeBytes &&
+                            hashFileRange(fileDestination, 0L, fileDestination.length()).equals(cloudFile.sha256, true)) {
+                            "A different device file already exists at this path; it was not overwritten."
+                        }
+                    } else {
+                        val pending = File(parent, ".${fileDestination.name}.backgram-${session.id}.pending")
+                        require(!pending.exists() || pending.delete()) { "Could not clear an interrupted download staging file." }
+                        assembled.inputStream().buffered(64 * 1024).use { input ->
+                            java.io.FileOutputStream(pending).use { out ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) { val count = input.read(buffer); if (count < 0) break; out.write(buffer, 0, count) }
+                                out.flush()
+                                out.fd.sync()
+                            }
+                        }
+                        try {
+                            java.nio.file.Files.move(pending.toPath(), fileDestination.toPath())
+                        } catch (t: Throwable) {
+                            pending.delete()
+                            throw t
+                        }
+                    }
+                    require(fileDestination.isFile && fileDestination.length() == cloudFile.sizeBytes &&
+                        hashFileRange(fileDestination, 0L, fileDestination.length()).equals(cloudFile.sha256, true)) {
+                        "Published device file failed final integrity verification."
+                    }
+                } else {
+                    val output = app.contentResolver.openOutputStream(destination, "wt")
+                        ?: throw IllegalStateException("Android could not open the selected destination.")
+                    assembled.inputStream().buffered(64 * 1024).use { input ->
+                        output.buffered(64 * 1024).use { out ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) { val count = input.read(buffer); if (count < 0) break; out.write(buffer, 0, count) }
+                            out.flush()
+                        }
                     }
                 }
                 transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
+                saveVerifiedDownloadBaseline(cloudFile)
                 mutableManifestState.value.copy(
                     isWorking = false,
                     message = "Downloaded and SHA-256 verified: " + cloudFile.name
@@ -980,6 +1042,7 @@ class TdLibManager(context: Context) {
                 )
             } finally {
                 synchronized(this) { manifestOperationRunning = false }
+                processNextSyncDownload()
             }
         }.apply { name = "Backgram-CloudManifest"; isDaemon = true }.start()
     }
