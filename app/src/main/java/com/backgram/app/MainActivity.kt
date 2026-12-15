@@ -215,7 +215,9 @@ private fun BackgramApp(manager: TdLibManager) {
                     cloudFolders = cloudManifest.folders,
                     cloudFiles = cloudManifest.files,
                     onUploadLocal = manager::stageAndUploadSyncFile,
-                    onDownloadCloud = manager::enqueueSyncDownload,
+                    onDownloadCloud = { candidate, destination ->
+                        manager.enqueueSyncDownload(candidate.file, destination)
+                    },
                 )
                 Spacer(Modifier.height(22.dp))
                 Surface(color = Panel, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
