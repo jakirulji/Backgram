@@ -1,0 +1,78 @@
+package com.backgram.app.sync
+
+import com.backgram.app.manifest.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class VersionedReplacementEngineTest {
+    private val emptySha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    private val changedSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+    private fun manifest(): CloudManifest {
+        val folder = CloudFolder("docs", null, "Docs", 1L, 1L)
+        val old = CloudFile("old-id", "docs", "notes.txt", "text/plain", 0L, emptySha, 2L, emptyList())
+        return CloudManifest(1, 1L, null, 1L, listOf(folder), listOf(old))
+    }
+
+    @Test fun cloudReplacementArchivesOldChunksAndPromotesNewIdentity() {
+        val current = manifest()
+        val replacement = CloudFile("new-id", "docs", "notes.txt", "text/plain", 0L, emptySha, 3L, emptyList())
+        val plan = VersionedReplacementEngine.planCloudReplacement(
+            current, "old-id", replacement, 100L, entryId = { "e${itCounter++}" }, folderId = { "versions" }
+        )
+        val updated = ManifestJournalReplayer.replay(current, plan.entries).manifest
+        assertEquals(4L, updated.revision)
+        assertEquals("Backgram Versions", plan.versionsFolder.name)
+        assertEquals("versions", updated.files.single { it.id == "old-id" }.parentFolderId)
+        assertEquals("notes.txt", updated.files.single { it.id == "new-id" }.name)
+        assertEquals(emptySha, updated.files.single { it.id == "old-id" }.sha256)
+        assertEquals(2, updated.files.size)
+    }
+
+    @Test fun localReplacementKeepsOldFileAsVersionAndPromotesVerifiedTemp() {
+        val directory = createTempDir()
+        try {
+            val destination = File(directory, "notes.txt").apply { writeText("old") }
+            val replacement = File(directory, ".notes.pending").apply { writeText("new") }
+            val hash = "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6a8c8c7f8c7f7f4f7f8f7f7f7f7f"
+            // Calculate the expected digest in-test to avoid a fixture tied to implementation internals.
+            val expected = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("new".toByteArray()).joinToString("") { "%02x".format(it) }
+            val version = VersionedReplacementEngine.replaceLocalFile(destination, replacement, expected, 123L)
+            assertEquals("old", version.readText())
+            assertEquals("new", destination.readText())
+            assertFalse(replacement.exists())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun invalidDownloadedHashDoesNotTouchCurrentFile() {
+        val directory = createTempDir()
+        try {
+            val destination = File(directory, "notes.txt").apply { writeText("old") }
+            val replacement = File(directory, ".notes.pending").apply { writeText("new") }
+            assertThrows(IllegalArgumentException::class.java) {
+                VersionedReplacementEngine.replaceLocalFile(destination, replacement, changedSha, 123L)
+            }
+            assertEquals("old", destination.readText())
+            assertEquals("new", replacement.readText())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun refusesToOverwriteAnExistingVersionBackup() {
+        val directory = createTempDir()
+        try {
+            val destination = File(directory, "notes.txt").apply { writeText("old") }
+            File(directory, "notes.txt.backgram-version-123").writeText("previous backup")
+            val replacement = File(directory, ".notes.pending").apply { writeText("new") }
+            val expected = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("new".toByteArray()).joinToString("") { "%02x".format(it) }
+            assertThrows(IllegalArgumentException::class.java) {
+                VersionedReplacementEngine.replaceLocalFile(destination, replacement, expected, 123L)
+            }
+            assertEquals("old", destination.readText())
+        } finally { directory.deleteRecursively() }
+    }
+
+    companion object { private var itCounter = 0 }
+}
