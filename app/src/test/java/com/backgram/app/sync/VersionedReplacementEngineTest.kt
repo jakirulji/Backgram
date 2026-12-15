@@ -48,7 +48,7 @@ class VersionedReplacementEngineTest {
     }
 
     @Test fun invalidDownloadedHashDoesNotTouchCurrentFile() {
-        val directory = createTempDir()
+        val directory = Files.createTempDirectory("version-replacement").toFile()
         try {
             val destination = File(directory, "notes.txt").apply { writeText("old") }
             val replacement = File(directory, ".notes.pending").apply { writeText("new") }
@@ -61,7 +61,7 @@ class VersionedReplacementEngineTest {
     }
 
     @Test fun refusesToOverwriteAnExistingVersionBackup() {
-        val directory = createTempDir()
+        val directory = Files.createTempDirectory("version-replacement").toFile()
         try {
             val destination = File(directory, "notes.txt").apply { writeText("old") }
             File(directory, "notes.txt.backgram-version-123").writeText("previous backup")
