@@ -104,7 +104,7 @@ class TdLibManager(context: Context) {
     val transferSessions: StateFlow<List<TransferSession>> = mutableTransferSessions.asStateFlow()
     private val cancelledTransfers = ConcurrentHashMap.newKeySet<String>()
     private val pausedTransfers = ConcurrentHashMap.newKeySet<String>()
-    private val pendingSyncDownloads = java.util.concurrent.ConcurrentLinkedQueue<Pair<CloudFile, Uri>>()
+    private val pendingSyncDownloads = java.util.concurrent.ConcurrentLinkedQueue<Triple<CloudFile, Uri, Boolean>>()
     @Volatile private var syncUploadStarting = false
     @Volatile private var manifestOperationRunning = false
     @Volatile private var client: Client? = null
@@ -213,7 +213,7 @@ class TdLibManager(context: Context) {
                 saveTransferSession(session.copy(status = TransferStatus.PAUSED, lastError = null))
                 cancelledTransfers.remove(sessionId)
                 pausedTransfers.remove(sessionId)
-                downloadCloudFile(cloudFile, uri)
+                downloadCloudFile(cloudFile, uri, session.replaceLocalVersion)
             }
         }
     }
@@ -482,7 +482,13 @@ class TdLibManager(context: Context) {
 
     /** Adds a folder-aware download to a serialized queue; only one manifest transfer runs at a time. */
     fun enqueueSyncDownload(cloudFile: CloudFile, destination: File) {
-        pendingSyncDownloads.add(cloudFile to Uri.fromFile(destination))
+        pendingSyncDownloads.add(Triple(cloudFile, Uri.fromFile(destination), false))
+        processNextSyncDownload()
+    }
+
+    fun enqueueVersionedSyncDownload(cloudFile: CloudFile, destination: File) {
+        require(destination.isFile) { "The existing device file must be present before replacing it." }
+        pendingSyncDownloads.add(Triple(cloudFile, Uri.fromFile(destination), true))
         processNextSyncDownload()
     }
 
@@ -491,7 +497,7 @@ class TdLibManager(context: Context) {
             if (manifestOperationRunning || syncUploadStarting) return
             val next = pendingSyncDownloads.poll() ?: return
             // runManifestOperation acquires the same monitor re-entrantly before it starts its worker.
-            downloadCloudFile(next.first, next.second)
+            downloadCloudFile(next.first, next.second, next.third)
         }
     }
 
@@ -915,7 +921,7 @@ class TdLibManager(context: Context) {
     }
 
     /** Downloads every Telegram chunk, verifies each part and the whole file, then writes the destination. */
-    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri) {
+    fun downloadCloudFile(cloudFile: CloudFile, destination: Uri, replaceLocalVersion: Boolean = false) {
         runManifestOperation("Downloading " + cloudFile.name + "…") { active, chatId ->
             require(cloudFile.chunks.isNotEmpty() || cloudFile.sizeBytes == 0L) {
                 "Cloud file has no downloadable chunks."
@@ -949,7 +955,8 @@ class TdLibManager(context: Context) {
                 sizeBytes = cloudFile.sizeBytes,
                 fileSha256 = cloudFile.sha256,
                 chunks = planned,
-                createdAtEpochMs = System.currentTimeMillis()
+                createdAtEpochMs = System.currentTimeMillis(),
+                replaceLocalVersion = replaceLocalVersion
             ))
             require(session.direction == TransferDirection.DOWNLOAD &&
                 session.logicalFileId == cloudFile.id &&
@@ -961,6 +968,7 @@ class TdLibManager(context: Context) {
             }
             session = transferSessionStore.save(session.copy(
                 destinationUri = destination.toString(),
+                replaceLocalVersion = replaceLocalVersion,
                 status = TransferStatus.RUNNING,
                 lastError = null
             ))
@@ -1036,10 +1044,28 @@ class TdLibManager(context: Context) {
                     require(!java.nio.file.Files.isSymbolicLink(fileDestination.toPath())) {
                         "Download destination is a symbolic link."
                     }
-                    if (fileDestination.exists()) {
+                    if (replaceLocalVersion) {
+                        require(fileDestination.isFile) { "The current device file is missing; version replacement was not applied." }
+                        val pending = File(parent, ".${fileDestination.name}.backgram-${session.id}.pending")
+                        if (!pending.isFile || pending.length() != cloudFile.sizeBytes ||
+                            !hashFileRange(pending, 0L, pending.length()).equals(cloudFile.sha256, true)) {
+                            require(!pending.exists() || pending.delete()) { "Could not clear an invalid replacement staging file." }
+                            assembled.inputStream().buffered(64 * 1024).use { input ->
+                                java.io.FileOutputStream(pending).use { out ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) { val count = input.read(buffer); if (count < 0) break; out.write(buffer, 0, count) }
+                                    out.flush()
+                                    out.fd.sync()
+                                }
+                            }
+                        }
+                        com.backgram.app.sync.VersionedReplacementEngine.replaceLocalFile(
+                            fileDestination, pending, cloudFile.sha256, session.createdAtEpochMs
+                        )
+                    } else if (fileDestination.exists()) {
                         require(fileDestination.isFile && fileDestination.length() == cloudFile.sizeBytes &&
                             hashFileRange(fileDestination, 0L, fileDestination.length()).equals(cloudFile.sha256, true)) {
-                            "A different device file already exists at this path; it was not overwritten."
+                            "A different device file already exists at this path; it will not be overwritten."
                         }
                     } else {
                         val pending = File(parent, ".${fileDestination.name}.backgram-${session.id}.pending")
