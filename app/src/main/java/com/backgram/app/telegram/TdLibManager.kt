@@ -897,7 +897,7 @@ class TdLibManager(context: Context) {
                     }
                 }
                 transferSessionStore.save(session.copy(status = TransferStatus.COMPLETED, lastError = null))
-                saveVerifiedDownloadBaseline(cloudFile)
+                if (destination.scheme == "file") saveVerifiedDownloadBaseline(cloudFile)
                 mutableManifestState.value.copy(
                     isWorking = false,
                     message = "Downloaded and SHA-256 verified: " + cloudFile.name
