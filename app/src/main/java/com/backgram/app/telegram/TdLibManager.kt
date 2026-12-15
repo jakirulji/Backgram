@@ -1045,7 +1045,10 @@ class TdLibManager(context: Context) {
                         "Download destination is a symbolic link."
                     }
                     if (replaceLocalVersion) {
-                        require(fileDestination.isFile) { "The current device file is missing; version replacement was not applied." }
+                        val versionBackup = File(parent, "${fileDestination.name}.backgram-version-${session.createdAtEpochMs}")
+                        require(fileDestination.isFile || versionBackup.isFile) {
+                            "The current device file and its version backup are both missing; replacement was not applied."
+                        }
                         val pending = File(parent, ".${fileDestination.name}.backgram-${session.id}.pending")
                         if (!pending.isFile || pending.length() != cloudFile.sizeBytes ||
                             !hashFileRange(pending, 0L, pending.length()).equals(cloudFile.sha256, true)) {
