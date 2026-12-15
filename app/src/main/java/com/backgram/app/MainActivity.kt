@@ -214,7 +214,7 @@ private fun BackgramApp(manager: TdLibManager) {
                     cloudReady = cloudManifest.revision != null,
                     cloudFolders = cloudManifest.folders,
                     cloudFiles = cloudManifest.files,
-                    onUploadLocal = manager::stageAndUploadSyncFile,
+                    onUploadLocal = manager::enqueueSyncUpload,
                     onDownloadCloud = { candidate, destination ->
                         manager.enqueueSyncDownload(candidate.file, destination)
                     },
